@@ -1,0 +1,10 @@
+- ros_topic_name: /me332/arm/observations
+  gz_topic_name: /me332/arm/observations
+  ros_type_name: std_msgs/msg/String
+  gz_type_name: gz.msgs.StringMsg
+  direction: GZ_TO_ROS
+- ros_topic_name: /me332/arm/grasp_command
+  gz_topic_name: /me332/arm/grasp_command
+  ros_type_name: std_msgs/msg/String
+  gz_type_name: gz.msgs.StringMsg
+  direction: ROS_TO_GZ

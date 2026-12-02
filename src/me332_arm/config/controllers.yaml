@@ -1,0 +1,35 @@
+controller_manager:
+  ros__parameters:
+    arm_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+    gripper_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+
+arm_controller:
+  ros__parameters:
+    joints:
+      - arm_yaw_joint
+      - arm_shoulder_joint
+      - arm_elbow_joint
+      - arm_wrist_joint
+    command_interfaces: [position]
+    state_interfaces: [position, velocity]
+    constraints:
+      goal_time: 1.5
+      stopped_velocity_tolerance: 0.13
+      arm_yaw_joint: {goal: 0.035}
+      arm_shoulder_joint: {goal: 0.065}
+      arm_elbow_joint: {goal: 0.055}
+      arm_wrist_joint: {goal: 0.06}
+
+gripper_controller:
+  ros__parameters:
+    joints: [gripper_left_joint, gripper_right_joint]
+    command_interfaces: [position]
+    state_interfaces: [position, velocity]
+    constraints:
+      goal_time: 1.5
+      stopped_velocity_tolerance: 0.06
+      # The cube may stop the jaws before their commanded closed position.
+      gripper_left_joint: {goal: 0.023}
+      gripper_right_joint: {goal: 0.023}

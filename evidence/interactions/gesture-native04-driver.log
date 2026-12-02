@@ -1,0 +1,16 @@
+Source pexels-wave-8627747.mp4, expected dismiss
+Recognizer exit code 0
+[gesture_motion-5] [INFO] [1796193092.051432098] [me332_gesture_motion]: GESTURE_MOTION {"body_z_m": 0.34928114275657796, "detail": "Measured signed walking displacement", "displacement_m": -0.24459046354255304, "gesture": "dismiss", "state": "succeeded"}
+Source rgb-nhg/come_here_p01_01_full_body.mp4, expected summon
+Recognizer exit code 0
+[gesture_motion-5] [INFO] [1796193102.742904947] [me332_gesture_motion]: GESTURE_MOTION {"body_z_m": 0.35314174799843456, "detail": "Measured signed walking displacement", "displacement_m": 0.2403902455088149, "gesture": "summon", "state": "succeeded"}
+Source rgb-nhg/palm_down_push_p01_01_full_body.mp4, expected crouch
+Recognizer exit code 0
+[gesture_motion-5] [INFO] [1796193113.994870320] [me332_gesture_motion]: GESTURE_MOTION {"body_z_m": 0.21063888696951916, "detail": "Measured target height held for 0.4 simulated seconds", "displacement_m": null, "gesture": "crouch", "state": "succeeded"}
+Source rgb-nhg/raised_hand_p01_01_full_body.mp4, expected stand
+Recognizer exit code 0
+[gesture_motion-5] [INFO] [1796193124.592951964] [me332_gesture_motion]: GESTURE_MOTION {"body_z_m": 0.317193553011132, "detail": "Measured target height held for 0.4 simulated seconds", "displacement_m": null, "gesture": "stand", "state": "succeeded"}
+[gesture_motion-5] [INFO] [1796193092.051432098] [me332_gesture_motion]: GESTURE_MOTION {"body_z_m": 0.34928114275657796, "detail": "Measured signed walking displacement", "displacement_m": -0.24459046354255304, "gesture": "dismiss", "state": "succeeded"}
+[gesture_motion-5] [INFO] [1796193102.742904947] [me332_gesture_motion]: GESTURE_MOTION {"body_z_m": 0.35314174799843456, "detail": "Measured signed walking displacement", "displacement_m": 0.2403902455088149, "gesture": "summon", "state": "succeeded"}
+[gesture_motion-5] [INFO] [1796193113.994870320] [me332_gesture_motion]: GESTURE_MOTION {"body_z_m": 0.21063888696951916, "detail": "Measured target height held for 0.4 simulated seconds", "displacement_m": null, "gesture": "crouch", "state": "succeeded"}
+[gesture_motion-5] [INFO] [1796193124.592951964] [me332_gesture_motion]: GESTURE_MOTION {"body_z_m": 0.317193553011132, "detail": "Measured target height held for 0.4 simulated seconds", "displacement_m": null, "gesture": "stand", "state": "succeeded"}

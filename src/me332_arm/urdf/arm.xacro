@@ -1,0 +1,102 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:macro name="me332_box" params="name x y z cx cy cz mass color">
+    <link name="${name}">
+      <inertial>
+        <origin xyz="${cx} ${cy} ${cz}"/>
+        <mass value="${mass}"/>
+        <inertia ixx="${mass * (y*y+z*z)/12}" ixy="0" ixz="0"
+          iyy="${mass * (x*x+z*z)/12}" iyz="0" izz="${mass * (x*x+y*y)/12}"/>
+      </inertial>
+      <visual>
+        <origin xyz="${cx} ${cy} ${cz}"/>
+        <geometry><box size="${x} ${y} ${z}"/></geometry>
+        <material name="${name}_material"><color rgba="${color}"/></material>
+      </visual>
+      <collision>
+        <origin xyz="${cx} ${cy} ${cz}"/>
+        <geometry><box size="${x} ${y} ${z}"/></geometry>
+      </collision>
+    </link>
+  </xacro:macro>
+
+  <xacro:macro name="me332_pitch" params="name parent child x lower upper effort">
+    <joint name="${name}" type="revolute">
+      <origin xyz="${x} 0 0"/>
+      <parent link="${parent}"/><child link="${child}"/>
+      <axis xyz="0 1 0"/>
+      <limit lower="${lower}" upper="${upper}" effort="${effort}" velocity="2.4"/>
+      <dynamics damping="0.10" friction="0.02"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:macro name="me332_finger" params="side sign">
+    <xacro:me332_box name="me332_${side}_finger_link" x="${0.088}" y="${0.012}" z="${0.024}"
+      cx="${0.044}" cy="${0}" cz="${0}" mass="${0.023}" color="0.12 0.15 0.19 1"/>
+    <joint name="gripper_${side}_joint" type="prismatic">
+      <origin xyz="0.029 ${sign * 0.027} 0"/>
+      <parent link="me332_palm_link"/><child link="me332_${side}_finger_link"/>
+      <axis xyz="0 ${sign} 0"/>
+      <limit lower="0" upper="0.03" effort="22" velocity="0.10"/>
+      <dynamics damping="1.0" friction="0.05"/>
+    </joint>
+    <gazebo reference="me332_${side}_finger_link">
+      <mu1>1.3</mu1><mu2>1.3</mu2>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:macro name="me332_arm" params="parent">
+    <xacro:me332_box name="me332_turret_link" x="${0.068}" y="${0.076}" z="${0.046}"
+      cx="${0}" cy="${0}" cz="${-0.021}" mass="${0.11}" color="0.13 0.16 0.2 1"/>
+    <joint name="arm_yaw_joint" type="revolute">
+      <origin xyz="0.188 0 0.089"/>
+      <parent link="${parent}"/><child link="me332_turret_link"/>
+      <axis xyz="0 0 1"/>
+      <limit lower="-1.35" upper="1.35" effort="18" velocity="2.4"/>
+      <dynamics damping="0.12" friction="0.02"/>
+    </joint>
+
+    <xacro:me332_box name="me332_upper_link" x="${0.245}" y="${0.039}" z="${0.038}"
+      cx="${0.1225}" cy="${0}" cz="${0}" mass="${0.14}" color="0.97 0.46 0.13 1"/>
+    <xacro:me332_pitch name="arm_shoulder_joint" parent="me332_turret_link"
+      child="me332_upper_link" x="0" lower="-2.12" upper="1.40" effort="24"/>
+    <xacro:me332_box name="me332_forearm_link" x="${0.300}" y="${0.031}" z="${0.032}"
+      cx="${0.150}" cy="${0}" cz="${0}" mass="${0.11}" color="0.97 0.46 0.13 1"/>
+    <xacro:me332_pitch name="arm_elbow_joint" parent="me332_upper_link"
+      child="me332_forearm_link" x="0.245" lower="0" upper="2.9" effort="18"/>
+    <xacro:me332_box name="me332_palm_link" x="${0.044}" y="${0.11}" z="${0.035}"
+      cx="${0.018}" cy="${0}" cz="${0}" mass="${0.075}" color="0.15 0.20 0.25 1"/>
+    <xacro:me332_pitch name="arm_wrist_joint" parent="me332_forearm_link"
+      child="me332_palm_link" x="0.300" lower="-2.70" upper="2.60" effort="8"/>
+
+    <xacro:me332_finger side="left" sign="${1}"/>
+    <xacro:me332_finger side="right" sign="${-1}"/>
+
+    <gazebo>
+      <plugin filename="libme332_gripper.so" name="me332::GraspSystem">
+        <!-- This yaw joint's parent may be lumped into the trunk by SDFormat. -->
+        <mount_joint>arm_yaw_joint</mount_joint>
+      </plugin>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:macro name="me332_joint_interface" params="name initial kp kd effort">
+    <joint name="${name}">
+      <param name="me332_kp">${kp}</param>
+      <param name="me332_kd">${kd}</param>
+      <param name="me332_effort_limit">${effort}</param>
+      <command_interface name="position"/>
+      <state_interface name="position"><param name="initial_value">${initial}</param></state_interface>
+      <state_interface name="velocity"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:macro name="me332_arm_control">
+    <xacro:me332_joint_interface name="arm_yaw_joint" initial="0" kp="65" kd="1.2" effort="18"/>
+    <xacro:me332_joint_interface name="arm_shoulder_joint" initial="-1.4" kp="100" kd="1.8" effort="24"/>
+    <xacro:me332_joint_interface name="arm_elbow_joint" initial="2.25" kp="65" kd="0.82" effort="18"/>
+    <xacro:me332_joint_interface name="arm_wrist_joint" initial="0.72" kp="12" kd="0.045" effort="8"/>
+    <xacro:me332_joint_interface name="gripper_left_joint" initial="0.026" kp="330" kd="2.6" effort="22"/>
+    <xacro:me332_joint_interface name="gripper_right_joint" initial="0.026" kp="330" kd="2.6" effort="22"/>
+  </xacro:macro>
+</robot>

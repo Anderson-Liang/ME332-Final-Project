@@ -1,0 +1,11 @@
+.local/
+.venv-perception/
+models/
+build/
+install/
+log/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+src/quadruped_ros2_control/
+evidence/

@@ -1,0 +1,16 @@
+Valid.
+waiting for service to become available...
+requester: making request: std_srvs.srv.Trigger_Request()
+
+response:
+std_srvs.srv.Trigger_Response(success=True, message='Holding me332_red_cube at 0.163 m above world origin')
+waiting for service to become available...
+requester: making request: std_srvs.srv.Trigger_Request()
+
+response:
+std_srvs.srv.Trigger_Response(success=True, message='Stowed me332_red_cube for transport, world z=0.312 m')
+waiting for service to become available...
+requester: making request: std_srvs.srv.Trigger_Request()
+
+response:
+std_srvs.srv.Trigger_Response(success=True, message='Deposited me332_red_cube at (6.457, 1.051, 0.025) m')
