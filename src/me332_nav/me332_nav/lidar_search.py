@@ -5,13 +5,15 @@ import numpy as np
 from scipy.ndimage import binary_opening, distance_transform_edt, label
 from scipy.spatial import cKDTree
 
+from me332_go2.front_lidar import MAX_RANGE, MIN_RANGE, OFFSET
+
 RES=.075
 SIZE=320
 ORIGIN=-SIZE*RES/2
 # Normal flat-maze planning distances in metres, also shown in RViz.
 WALL_MARGIN = .30
 WALL_COST_RADIUS = .53
-MOUNT=np.array([-.08,.06])
+MOUNT=np.array(OFFSET[:2])
 STEPS=((-1,0,1),(1,0,1),(0,-1,1),(0,1,1),(-1,-1,1.414),(-1,1,1.414),(1,-1,1.414),(1,1,1.414))
 def angle(x):
     return math.atan2(math.sin(x),math.cos(x))
@@ -23,17 +25,24 @@ def cell(xy):
 def xy(c):
     return ORIGIN+(np.asarray(c)+.5)*RES
 
-def returns(angles,ranges):
-    with np.errstate(invalid='ignore'):
-        x=ranges*np.cos(angles); y=ranges*np.sin(angles)
-    mask=(angles>=-.34)&(angles<=-.125)&(x>=.225)&(x<=.31)&(y>=-.105)&(y<=-.025)
-    # The fixed arm also intersects the scan plane at the gripper. Without
-    # this second silhouette each pause creates a false occupied cell ahead.
-    # Keep closer returns, and never clear space behind an occluded beam.
-    fingers = (angles >= -.124) & (angles < .009) & (x >= .465) & (x < .508)
-    edge = (angles >= -.116) & (angles < -.104) & (x >= .36) & (x < .405)
-    mask |= fingers | edge
-    return np.isfinite(ranges)&(ranges>.20)&(ranges<7.98)&~mask
+def returns(angles, ranges):
+    # No rear-mounted sensor or fixed gripper silhouette: near walls in
+    # front of the chin must survive both mapping and the motion guard.
+    return np.isfinite(angles) & np.isfinite(ranges) & (ranges > MIN_RANGE) & (ranges < MAX_RANGE)
+
+
+def mark_footprint(grid, position, yaw):
+    """Connect the forward scan origin to the robot's known footprint.
+
+    Only previously unknown cells under the body become free. Never overwrite
+    obstacle evidence or infer free space beyond the robot in its blind sector.
+    """
+    local = np.mgrid[-.30:.31:RES/2, -.18:.19:RES/2].reshape(2, -1).T
+    indices = np.floor((local @ rot(yaw).T + position - ORIGIN) / RES).astype(int)
+    x, y = indices[np.all((indices >= 0) & (indices < SIZE), axis=1)].T
+    unknown = grid[x, y] == 0
+    grid[x[unknown], y[unknown]] = -1
+
 
 def scan_match(local, reference, guess):
     """Robust ICP. Estimate pose using point-to-line constraints on scan returns."""
@@ -73,7 +82,7 @@ class Mapping:
         self.key=None
         self.scans=0
         self.rejected=0
-    def update(self, theta, ranges, predict=(0.,0.,0.), range_max=8.0):
+    def update(self, theta, ranges, predict=(0.,0.,0.), range_max=MAX_RANGE, mount=MOUNT):
         ranges = np.asarray(ranges, dtype=float)
         good = returns(theta, ranges)
         usable_range_max = (range_max is not None and np.isfinite(range_max)
@@ -92,7 +101,7 @@ class Mapping:
         if len(ray)<50:
             self.rejected+=1
             return False
-        local=ray*d[:,None]+MOUNT
+        local=ray*d[:,None]+mount
         if self.reference is not None:
             guess=self.pose+np.asarray(predict)
             p,ok=scan_match(local[::2],self.reference,guess)
@@ -106,16 +115,17 @@ class Mapping:
         self.scans+=1
         if self.scans % 2 == 0: return True
         mapray=unit[rays][::2]
-        mapdist=np.where(good[rays], ranges[rays], float(range_max) if usable_range_max else 8.0)[::2]
+        mapdist=np.where(good[rays], ranges[rays], float(range_max) if usable_range_max else MAX_RANGE)[::2]
         map_hit=good[rays][::2]
         worldray=mapray@rot(self.pose[2]).T
-        start=MOUNT@rot(self.pose[2]).T+self.pose[:2]
+        start=mount@rot(self.pose[2]).T+self.pose[:2]
+        mark_footprint(self.grid, self.pose[:2], self.pose[2])
         return integrate_beams(self.grid, start, worldray, mapdist, map_hit)
 
 
 def integrate_beams(grid, start, worldray, mapdist, map_hit):
     """Ray-trace registered returns, leaving occluded and unseen cells unknown."""
-    ts=np.arange(0., max(8.0, float(mapdist.max())), RES*.67)
+    ts=np.arange(0., float(mapdist.max()), RES*.67)
     free=ts[None,:]<mapdist[:,None]-.095
     indices=np.floor((start+worldray[:,None,:]*ts[None,:,None]-ORIGIN)/RES).astype(int)
     fr=indices[free]
@@ -220,14 +230,15 @@ def corridor_heading(points, path_heading):
     x,y=p.T
     # A headwall/corner wins over a centerline correction.
     front=y[(x>.10)&(x<.66)&(abs(y)<.23)]
-    # The arm returns a compact cluster; a transverse wall has lateral span.
+    # A transverse wall spans the corridor, unlike a compact cluster.
     # This affects only centering, not the independent near-obstacle guard.
     if len(front)>=4 and np.ptp(front)>.24:
         return None
     fits=[]
     for sign in (1,-1):
         bins=[]
-        for lo,hi in ((-.25,.08),(.08,.37),(.37,.66),(.66,.98)):
+        # The chin cannot see both corridor walls behind the shoulders.
+        for lo,hi in ((.25,.50),(.50,.75),(.75,1.),(1.,1.25)):
             segment=p[(x>=lo)&(x<hi)&(sign*y>.19)&(sign*y<1.1)]
             if len(segment)<3:
                 break

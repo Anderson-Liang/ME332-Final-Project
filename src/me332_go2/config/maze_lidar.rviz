@@ -64,8 +64,22 @@ Visualization Manager:
         Depth: 1
       Visual Enabled: true
       Collision Enabled: false
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Go2 L1 raw cloud
+      Enabled: true
+      Topic:
+        Value: /scan/points
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+        Depth: 2
+      Color Transformer: FlatColor
+      Color: 36; 177; 255
+      Position Transformer: XYZ
+      Style: Points
+      Size (Pixels): 2
+      Decay Time: 0
     - Class: rviz_default_plugins/LaserScan
-      Name: Live lidar
+      Name: Level wall scan
       Enabled: true
       Topic:
         Value: /scan

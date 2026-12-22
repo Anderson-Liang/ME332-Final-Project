@@ -16,6 +16,7 @@ from launch.actions import (
     OpaqueFunction,
     RegisterEventHandler,
     SetEnvironmentVariable,
+    TimerAction,
 )
 from launch.event_handlers import OnProcessExit
 from launch.events import Shutdown
@@ -37,6 +38,7 @@ from me332_go2.champ_project import (
 from me332_go2.champ_startup import FLAT_CONTROLLERS
 from me332_go2.description import configure_robot
 from me332_go2.front_camera import CAMERA_BRIDGE
+from me332_go2.front_lidar import CLOUD_BRIDGE
 from me332_go2.plugin_environment import controller_plugin_environment
 from me332_go2.rl_policy import default_rl_root
 
@@ -51,6 +53,25 @@ def start_after(process, actions, name):
     return RegisterEventHandler(OnProcessExit(target_action=process, on_exit=handle_exit))
 
 
+def finish_exploration(_event, context):
+    """Let Gazebo flush the recorded lidar run before the ROS launch shuts down."""
+    if context.is_shutdown:
+        return []
+    shutdown = EmitEvent(event=Shutdown(reason="Maze exploration finished"))
+    # Only run_lidar_maze.bash creates a dedicated server partition for us.
+    # Never request a stop on a user's default or shared Gazebo partition.
+    partition = context.environment.get("GZ_PARTITION", "")
+    if not (partition.startswith("me332_vision_maze_")
+            and partition.removeprefix("me332_vision_maze_").isdigit()):
+        return [shutdown]
+    stop = ExecuteProcess(cmd=[
+        "gz", "service", "-s", "/server_control", "--reqtype", "gz.msgs.ServerControl",
+        "--reptype", "gz.msgs.Boolean", "--timeout", "2000", "--req", "stop: true",
+    ])
+    # on_exit_shutdown handles the normal server exit. Bound failed startups too.
+    return [stop, TimerAction(period=6., actions=[shutdown])]
+
+
 def prepare_controller_environment(context):
     return [SetEnvironmentVariable(name, value) for name, value in
             controller_plugin_environment(__file__, context.environment).items()]
@@ -59,7 +80,7 @@ def prepare_controller_environment(context):
 def launch_setup(context):
     config = {key: LaunchConfiguration(key).perform(context) for key in
               ("world", "world_name", "x", "y", "z", "yaw", "gui", "record_dir", "balance_assist",
-               "maze_explore_dir", "maze_lidar_plugin", "goal_camera", "online_maze",
+               "maze_explore_dir", "goal_camera", "online_maze",
                "stair_controller", "rl_alpha", "rl_head", "rl_rate_z", "rl_descent", "rl_landing_fade", "rl_reverse_descent", "rl_ascent_trim", "rl_root", "stairs_mode", "stairs_require_contact", "stairs_config", "stair_heading_assist",
                "stair_lateral_damping", "stair_longitudinal_damping")}
     world = Path(config["world"]).expanduser()
@@ -71,19 +92,16 @@ def launch_setup(context):
         raise ValueError("Select a single maze navigator")
     camera = online or explore or config["goal_camera"].lower() in ("true", "1")
     be_headless = config["gui"].lower() not in ("true", "1")
-    use_egl = camera and not explore and be_headless and not context.environment.get("DISPLAY")
+    use_egl = camera and be_headless and not context.environment.get("DISPLAY")
     bridge_topics = [
         "/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock",
         "/model/me332_go2/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry",
     ]
     bridge_remaps = [("/model/me332_go2/odometry", "/sim_truth/odom" if explore else "/odom")]
-    if explore:
-        bridge_topics.append("/me332/lidar/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan")
-        bridge_remaps.append(("/me332/lidar/scan", "/scan"))
     if camera:
         bridge_topics.extend(CAMERA_BRIDGE)
-    if online:
-        bridge_topics.append("/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan")
+    if online or explore:
+        bridge_topics.append(CLOUD_BRIDGE)
     bridge = Node(
         package="ros_gz_bridge",
         executable="parameter_bridge",
@@ -142,7 +160,7 @@ def launch_setup(context):
             raise ValueError("The maze camera requires the flat standard maze")
         description, world = configure_maze_camera(
             description, world, Path(launch_config.log_dir), use_egl=use_egl,
-            lidar_plugin=config["maze_lidar_plugin"] if explore else None, online_maze=online)
+            with_lidar=online or explore)
     flat_profiles = flat_profile_for_course(
         flat_profiles, Path(launch_config.log_dir), config["world_name"], explore
     )
@@ -160,7 +178,7 @@ def launch_setup(context):
     arguments = f'{run_flag}-v 3 {view} {quote(str(model_world))}'
     if use_egl:
         arguments += " --headless-rendering"
-    elif camera and be_headless and not online:
+    elif camera and be_headless and not (online or explore):
         arguments += " --render-engine-server ogre"
     if config["record_dir"]:
         recording = Path(config["record_dir"]).expanduser().resolve()
@@ -225,9 +243,9 @@ def launch_setup(context):
     explore_nodes = []
     if explore:
         explore_nodes.append(ExecuteProcess(
-            cmd=[sys.executable,"-m","me332_nav.lidar_explore",
-                 str(Path(config["maze_explore_dir"]).resolve()),"--ros-args","-p","use_sim_time:=true"],
-            output="screen",on_exit=[EmitEvent(event=Shutdown(reason="Maze exploration finished"))]))
+            cmd=[sys.executable, "-m", "me332_nav.lidar_explore",
+                 str(Path(config["maze_explore_dir"]).resolve()), "--ros-args", "-p", "use_sim_time:=true"],
+            output="screen", on_exit=finish_exploration))
     after_controllers = [base_adapter]
     startup_handlers = []
     if use_stairs:
@@ -272,7 +290,6 @@ def generate_launch_description():
         DeclareLaunchArgument("goal_camera", default_value="false"),
         DeclareLaunchArgument("online_maze", default_value="false"),
         DeclareLaunchArgument("maze_explore_dir", default_value=""),
-        DeclareLaunchArgument("maze_lidar_plugin", default_value=""),
         DeclareLaunchArgument("stair_controller", default_value="classic", choices=["classic", "rl"]),
         DeclareLaunchArgument("rl_alpha", default_value="1.0"),
         DeclareLaunchArgument("rl_ascent_trim", default_value="0.0",

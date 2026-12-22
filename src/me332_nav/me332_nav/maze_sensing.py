@@ -6,28 +6,27 @@ import cv2
 import numpy as np
 
 from me332_go2.front_camera import OFFSET, focal_length
+from me332_go2.front_lidar import MIN_RANGE, OFFSET as LIDAR_OFFSET
 
-from .lidar_search import integrate_beams
-
-
-LIDAR_OFFSET = (0., 0., .36)
+from .lidar_search import integrate_beams, mark_footprint
 
 
 def integrate_scan(grid, xyz, attitude, bearings, ranges, maximum):
-    """Level the scan at its acquisition pose, rejecting self and ground hits."""
+    """Register a gravity-level scan. The sensor offset still follows full body attitude."""
     if (len(bearings) != len(ranges) or not .3 < maximum <= 30.
             or not np.isfinite(bearings).all()):
         return False
     start = xyz + attitude.apply(LIDAR_OFFSET)
-    beams = attitude.apply(np.c_[np.cos(bearings), np.sin(bearings), np.zeros(len(bearings))])
+    yaw = attitude.as_euler('xyz')[2]
     clear = np.isposinf(ranges) | (ranges >= maximum - 1.e-5)
     distance = np.where(clear, maximum, ranges)
-    height = start[2] + beams[:, 2] * distance
-    good = np.flatnonzero((distance > .25) & (height > .33) & (height < 1.4))
-    if len(good) < 60:
+    good = distance > MIN_RANGE
+    if np.count_nonzero(good) < 60:
         return False
-    use = good[::2]
-    return integrate_beams(grid, start[:2], beams[use, :2], distance[use], ~clear[use])
+    angles = bearings[good] + yaw
+    beams = np.c_[np.cos(angles), np.sin(angles)]
+    mark_footprint(grid, xyz[:2], yaw)
+    return integrate_beams(grid, start[:2], beams, distance[good], ~clear[good])
 
 
 def ball_candidates(contours):

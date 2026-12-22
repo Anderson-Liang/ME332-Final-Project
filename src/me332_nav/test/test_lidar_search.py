@@ -156,36 +156,31 @@ def test_path_revalidation_checks_inflation_and_corner_cutting():
     assert nav.path_clear(grid, path)
 
 
-def test_fixed_gripper_returns_do_not_build_a_wall_in_front_of_the_dog():
-    from me332_nav.lidar_search import path_clear
-    angles = np.linspace(-np.pi, np.pi, 720)
-    ranges = np.full(720, 2.)
-    # Stationary gripper silhouette measured across trials with different headings.
-    ranges[346:361] = [.481, .383, .480, .480, .481, .485, .490, .489,
-                       .489, .489, .489, .489, .489, .489, .489]
-    m = Mapping()
-    for _ in range(9):
-        assert m.update(angles, ranges)
-    assert path_clear(m.grid, [(i, 160) for i in range(160, 174)])
-
-
-def test_gripper_filter_retains_a_wall_or_obstacle_in_front_of_the_arm():
+def test_front_lidar_keeps_walls_previously_masked_as_gripper():
     from me332_nav.lidar_search import returns
-    angles = np.linspace(-np.pi, np.pi, 720)
-    ranges = .48 / np.maximum(.1, np.cos(angles))
-    visible = returns(angles, ranges)
-    assert visible[365:390].all()
-    ranges[346:361] = .30
-    assert returns(angles, ranges)[346:361].all()
+    angles = np.array([-.24, -.11, -.03, 0., .07])
+    ranges = np.array([.26, .38, .48, .48, 9.5])
+    assert returns(angles, ranges).all()
+
+
+def test_robot_footprint_connects_chin_without_erasing_hits_or_mapping_behind():
+    from me332_nav.lidar_search import mark_footprint, MOUNT, path_clear, line_cells
+    grid = Mapping().grid
+    grid[cell((0., .10))] = 10
+    mark_footprint(grid, np.zeros(2), 0.)
+    assert grid[cell((0., .10))] == 10
+    assert grid[cell((-.5, 0.))] == 0
+    assert path_clear(grid, line_cells(cell((0., 0.)), cell(MOUNT)), clear=0.)
 
 
 @pytest.mark.parametrize("no_return", [np.inf, 4.0])
 def test_scan_beams_without_a_hit_clear_space_only_to_sensor_range(no_return):
+    from me332_nav.go2_lidar import BINS, STEP
     from me332_nav.lidar_search import MOUNT, Mapping
-    angles = np.linspace(-np.pi, np.pi, 720)
-    ranges = np.full(720, .6)
-    ranges[360] = no_return
-    direction = np.array([np.cos(angles[360]), np.sin(angles[360])])
+    angles = -np.pi + STEP*np.arange(BINS)
+    ranges = np.full(BINS, .6)
+    ranges[BINS//2] = no_return
+    direction = np.array([1., 0.])
 
     mapping = Mapping()
     assert mapping.update(angles, ranges, range_max=4.0)

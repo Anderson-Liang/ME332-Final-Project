@@ -11,7 +11,18 @@ from sensor_msgs.msg import Image
 
 from me332_go2.front_camera import IMAGE_TOPIC
 
-from .lidar_explore import floor_center, magenta, stamp
+
+class RimHold:
+    """Let a bouncing rear foot settle, then allow a stride before the next hold."""
+
+    def __init__(self):
+        self.until = -math.inf
+
+    def waiting(self, t, distance, tilt, logger):
+        if tilt > .18 and .10 < distance < .72 and t > self.until + .65:
+            self.until = t + .45
+            logger.info('Settling feet at the goal rim')
+        return t < self.until
 
 
 class GoalDisc:
@@ -26,7 +37,14 @@ class GoalDisc:
         self.hits.clear()
         self.raised = False
 
+    def observe_range(self, t, distance):
+        """Accept a single fresh visual measurement, including pre-fitted discs."""
+        if not self.raised and (not self.hits or t > self.hits[-1][0]):
+            self.hits.append((t, distance))
+
     def observe(self, msg):
+        from .lidar_explore import floor_center, magenta, stamp
+
         t = stamp(msg)
         if self.raised or (self.hits and t <= self.hits[-1][0]):
             return
@@ -39,7 +57,7 @@ class GoalDisc:
         if arc is not None:
             center = floor_center(arc[-1], msg.width, msg.height)
             if center is not None and abs(center[1]) < .2:
-                self.hits.append((t, math.hypot(*center)))
+                self.observe_range(t, math.hypot(*center))
 
     def height(self, distance, now):
         # Keep the normal stride until the front feet are on the disc.
@@ -63,9 +81,13 @@ class GoalGait:
         self.pending = None
 
     @classmethod
-    def attach(cls, node, *, normal_height=.03, active=None):
-        gait = cls(AsyncParameterClient(node, "/quadruped_controller_node"),
+    def for_controller(cls, node, *, normal_height=.03):
+        return cls(AsyncParameterClient(node, "/quadruped_controller_node"),
                    node.get_logger(), normal_height=normal_height)
+
+    @classmethod
+    def attach(cls, node, *, normal_height=.03, active=None):
+        gait = cls.for_controller(node, normal_height=normal_height)
 
         def image_received(image):
             if active is None or active():

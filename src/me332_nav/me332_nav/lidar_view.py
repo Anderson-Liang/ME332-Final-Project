@@ -35,12 +35,11 @@ def scan_lines(scan):
     lines.lifetime.nanosec = 450_000_000
     for i in range(0, len(scan.ranges), 10):
         distance = scan.ranges[i]
-        if not max(.26, scan.range_min) < distance < scan.range_max:
+        if not scan.range_min < distance < scan.range_max:
             continue
         angle = scan.angle_min + i*scan.angle_increment
         c, s = math.cos(angle), math.sin(angle)
-        # Keep the robot silhouette legible at the centre of the scan.
-        lines.points.extend([Point(x=.26*c, y=.26*s), Point(x=distance*c, y=distance*s)])
+        lines.points.extend([Point(), Point(x=distance*c, y=distance*s)])
     return lines
 
 

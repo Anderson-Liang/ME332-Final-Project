@@ -12,6 +12,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 import yaml
 
 from . import front_camera as camera
+from .front_lidar import attach_lidar
 
 LEGS = {"left_front": "FL", "right_front": "FR", "left_hind": "RL", "right_hind": "RR"}
 
@@ -74,35 +75,11 @@ def maze_rviz(package):
                 parameters=[{"use_sim_time": True}], output="screen")
 
 
-def configure_maze_camera(description, world, output, *, use_egl, lidar_plugin=None, online_maze=False):
+def configure_maze_camera(description, world, output, *, use_egl, with_lidar=False):
     """Add RGB and optional lidar to the robot without changing the GUI camera."""
     robot = ET.fromstring(description)
-    if lidar_plugin is not None:
-        g = ET.SubElement(robot, "gazebo")
-        ET.SubElement(g, "plugin", filename=str(Path(lidar_plugin).resolve(strict=True)),
-                      name="me332::PhysicsLidar")
-    if online_maze:
-        # Scan above the folded arm without changing inertia or foot contact.
-        mount = "0 0 0.36"
-        ET.SubElement(robot, "link", name="me332_lidar")
-        joint = ET.SubElement(robot, "joint", name="me332_lidar_joint", type="fixed")
-        ET.SubElement(joint, "parent", link="trunk")
-        ET.SubElement(joint, "child", link="me332_lidar")
-        ET.SubElement(joint, "origin", xyz=mount)
-        robot.append(ET.fromstring(f"""<gazebo reference="trunk">
-          <sensor name="maze_lidar" type="gpu_lidar">
-            <pose>{mount} 0 0 0</pose><gz_frame_id>me332_lidar</gz_frame_id>
-            <topic>/scan</topic><always_on>true</always_on><update_rate>8</update_rate>
-            <visualize>false</visualize>
-            <lidar><scan>
-              <horizontal><samples>720</samples><resolution>1</resolution>
-                <min_angle>{-math.pi}</min_angle><max_angle>{math.pi}</max_angle>
-              </horizontal>
-            </scan>
-            <range><min>0.06</min><max>8.0</max><resolution>0.01</resolution></range>
-            </lidar>
-          </sensor>
-        </gazebo>"""))
+    if with_lidar:
+        attach_lidar(robot)
     # SDFormat folds the fixed front_camera joint into the trunk. Apply its
     # transform exactly once, including in the navigation projection.
     joint = robot.find("./joint[@name='camera_joint_front']")
@@ -128,14 +105,11 @@ def configure_maze_camera(description, world, output, *, use_egl, lidar_plugin=N
     description = ET.tostring(robot, encoding="unicode")
     scene = ET.parse(world)
     w = scene.find("world")
-    if lidar_plugin is not None:
-        dart = ET.SubElement(w.find("physics"), "dart")
-        ET.SubElement(dart, "collision_detector").text = "bullet"
     sensor = ET.SubElement(w, "plugin", filename="gz-sim-sensors-system", name="gz::sim::systems::Sensors")
     # OGRE 1 can return only range_min for the GPU lidar on Intel Iris Xe.
     # Render the onboard sensors separately from Gazebo's overview window.
-    ET.SubElement(sensor, "render_engine").text = "ogre2" if online_maze or use_egl else "ogre"
-    world = output / ("maze_lidar_camera.sdf" if lidar_plugin is not None else "goal_camera.sdf")
+    ET.SubElement(sensor, "render_engine").text = "ogre2" if with_lidar or use_egl else "ogre"
+    world = output / ("maze_lidar_camera.sdf" if with_lidar else "goal_camera.sdf")
     scene.write(world, encoding="utf-8", xml_declaration=True)
     return description, world
 

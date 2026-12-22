@@ -7,6 +7,7 @@ from nav_msgs.msg import OccupancyGrid, Path
 from rclpy.qos import DurabilityPolicy, QoSProfile
 
 from .controller import Command, WaypointFollower
+from .goal_gait import RimHold
 from .lidar_explore import stamp
 from .lidar_search import (
     ORIGIN, RES, SIZE, WALL_MARGIN, angle, astar, cell, line_cells, path_clear, rot, traversable, xy,
@@ -100,7 +101,7 @@ class OnlineMaze:
         self.openings = self.grid = self.map_time = None
         self.pickup = self.goal = None
         self.docking = False
-        self.settle_until = -math.inf
+        self.rim = RimHold()
         self.follower = self.stop_since = None
         self.route = []
         self.last_plan = -math.inf
@@ -140,6 +141,7 @@ class OnlineMaze:
     def begin(self, pose):
         self.openings = Openings((pose.x, pose.y))
         self.leaving_pickup = True
+        self.return_to_origin = None
 
     def publish(self, route):
         msg = Path(header=self.header)
@@ -191,13 +193,7 @@ class OnlineMaze:
                 raise RuntimeError('No fresh lidar grid')
             return Command(0., 0.)
         if self.docking:
-            # On the raised rim a bouncing rear foot can amplify body pitch.
-            # Let the feet settle, then allow a full stride before another hold.
-            if (tilt > .18 and .10 < math.dist(point, self.goal) < .72
-                    and t > self.settle_until + .65):
-                self.settle_until = t + .45
-                self.node.get_logger().info('Settling feet at the goal rim')
-            if t < self.settle_until:
+            if self.rim.waiting(t, math.dist(point, self.goal), tilt, self.node.get_logger()):
                 return Command(0., 0.)
             if not clear_segment(self.grid, point, self.goal):
                 return self.recover_dock(pose, point)
@@ -210,8 +206,23 @@ class OnlineMaze:
             self.route = []
             self.follower = None
         if not self.route:
+            # The chin sensor cannot look behind the pickup dock. Return
+            # along the observed approach before turning on the start disc.
+            # Once a scan starts, gait drift must not restart the retreat
+            # and command the robot back to the original pickup heading.
+            if (self.leaving_pickup and self.stop_since is None
+                    and math.dist(point, self.openings.origin) > .12):
+                if not clear_segment(self.grid, point, self.openings.origin):
+                    return Command(0., 0.)
+                if self.return_to_origin is None:
+                    self.return_to_origin = WaypointFollower(
+                        [self.openings.origin], pose.yaw, max_linear=self.speed, max_angular=self.turn)
+                    self.publish([point, self.openings.origin])
+                return self.return_to_origin.step(pose)
+            # Keep turning between planning ticks, otherwise the gait gets
+            # a single pulse followed by a stop and never scans a blind side.
             if t-self.last_plan < .35:
-                return Command(0., 0.)
+                return Command(0., -self.turn if self.stop_since is not None else 0.)
             self.last_plan = t
             start = self.openings.origin if self.leaving_pickup else point
             plan = self.openings.plan(self.grid, start, pose.yaw)
@@ -221,7 +232,7 @@ class OnlineMaze:
                     self.node.get_logger().info('Scanning for an open branch')
                 if t-self.stop_since > 18.:
                     raise RuntimeError('No reachable unexplored branch or confirmed goal')
-                return Command(0., .45)
+                return Command(0., -self.turn)
             self.stop_since = None
             via = self.openings.return_via
             if via is not None:
@@ -235,6 +246,8 @@ class OnlineMaze:
                 delta = np.subtract(plan[1], start)
                 join = start + delta*min(1., .68/np.linalg.norm(delta))
                 if not clear_segment(self.grid, point, join):
+                    if not clear_segment(self.grid, point, start):
+                        return Command(0., 0.)
                     join = start
                 plan = [tuple(point), tuple(join), *plan[1:]]
                 self.leaving_pickup = False

@@ -47,23 +47,6 @@ def test_startup_names_the_missing_sensor_and_recovers_when_data_arrives():
     assert node.state == 'succeeded'
 
 
-def test_all_minimum_lidar_ranges_are_reported_and_do_not_create_a_map():
-    from sensor_msgs.msg import LaserScan
-    from me332_nav.maze_mapper import MazeMapper
-
-    mapper = Mock()
-    mapper.grid = Mapping().grid
-    msg = LaserScan(angle_min=-math.pi, angle_increment=2*math.pi/719,
-                    range_min=.06, range_max=8., ranges=[.06]*720)
-    MazeMapper.scan(mapper, msg, np.array([0., 0., .26]), Rotation.identity())
-    mapper.occupancy.publish.assert_not_called()
-    mapper.view.publish.assert_not_called()
-    assert not mapper.grid.any()
-    mapper.get_logger().warning.assert_called_once()
-    warning = mapper.get_logger().warning.call_args.args[0]
-    assert '/scan' in warning and '720' in warning and '0.060' in warning
-
-
 def test_sensor_registration_interpolates_turns_and_stops_on_odom_gaps():
     first = Rotation.from_euler('z', 179, degrees=True).as_quat()
     last = Rotation.from_euler('z', -179, degrees=True).as_quat()
@@ -202,10 +185,10 @@ def test_rviz_scan_keeps_only_real_hits():
     from sensor_msgs.msg import LaserScan
     from me332_nav.lidar_view import scan_lines
 
-    scan = LaserScan(angle_min=0., angle_increment=.01, range_min=.06, range_max=8.)
-    scan.header.frame_id = 'lidar'
+    scan = LaserScan(angle_min=0., angle_increment=.01, range_min=.05, range_max=10.)
+    scan.header.frame_id = 'lidar_scan'
     scan.ranges = [float('inf')] * 360
-    scan.ranges[0], scan.ranges[120], scan.ranges[240] = 1.3, float('nan'), 8.
+    scan.ranges[0], scan.ranges[120], scan.ranges[240] = 1.3, float('nan'), 10.
     lines = scan_lines(scan)
     assert lines.header == scan.header
     assert len(lines.points) == 2
@@ -265,14 +248,15 @@ def test_rviz_costmap_skips_unsubscribed_scans_and_has_no_phantom_walls():
 def test_mapping_starts_unknown_and_only_clears_the_measured_corridor():
     grid = Mapping().grid
     assert not grid.any()
-    bearings = np.linspace(-math.pi, math.pi, 720)
+    bearings = np.linspace(-1.7, 1.7, 640)
     xyz = np.array([1., -.4, .24])
-    assert integrate_scan(grid, xyz, Rotation.identity(), bearings, np.full(720, 1.5), 8.)
+    assert integrate_scan(grid, xyz, Rotation.identity(), bearings, np.full(640, 1.5), 10.)
     assert path_clear(grid, [cell((1., -.4)), cell((2., -.4))])
     assert grid[cell((2.9, -.4))] == 0
-    assert not path_clear(grid, [cell((2.42, -.4))])
+    assert not path_clear(grid, [cell((2.78, -.4))])
+    assert grid[cell((.4, -.4))] == 0
     before = grid.copy()
-    assert not integrate_scan(grid, xyz, Rotation.identity(), bearings, np.full(720, np.nan), 8.)
+    assert not integrate_scan(grid, xyz, Rotation.identity(), bearings, np.full(640, np.nan), 10.)
     np.testing.assert_array_equal(grid, before)
 
 
@@ -368,3 +352,50 @@ def test_dead_end_backtracks_to_a_measured_branch_without_crossing_the_corner():
     grid[x-7:x+8, y+10] = 10
     assert not explore.plan(grid, end, 0.)
     assert explore.return_via is None and explore.alternatives == 0
+
+
+def test_blind_sector_turn_is_continuous_until_next_scan_plan_and_stops_on_stale_map():
+    from me332_nav.controller import Pose
+    live = OnlineMaze(Mock())
+    pose = Pose(0., 0., 0.)
+    live.begin(pose)
+    live.grid = Mapping().grid
+    live.map_time = 5.
+    for t in (5., 5.05, 5.2, 5.4):
+        assert live.step(pose, t).angular == -live.turn
+    assert live.step(pose, 5.8).angular == 0.
+
+
+def test_reversing_from_pickup_requires_an_observed_unobstructed_return():
+    from std_msgs.msg import Header
+    from me332_nav.controller import Pose
+    live = OnlineMaze(Mock())
+    live.header = Header(frame_id='odom')
+    live.begin(Pose(0., 0., 0.))
+    live.grid = Mapping().grid
+    live.map_time = 5.
+    dock = Pose(.34, .26, 0.)
+    hold = live.step(dock, 5.)
+    assert hold.linear == hold.lateral == hold.angular == 0.
+    live.grid[150:176, 150:176] = -1
+    reverse = live.step(dock, 5.1)
+    assert reverse.linear < 0. and reverse.lateral < 0. and reverse.angular == 0.
+    live.grid[cell((.17, .13))] = 10
+    hold = live.step(dock, 5.2)
+    assert hold.linear == hold.lateral == hold.angular == 0.
+
+
+def test_gait_drift_during_blind_side_scan_does_not_restart_the_retreat():
+    from std_msgs.msg import Header
+    from me332_nav.controller import Pose
+    live = OnlineMaze(Mock())
+    live.header = Header(frame_id='odom')
+    live.begin(Pose(0., 0., 0.))
+    live.grid = Mapping().grid
+    live.grid[153:168, 153:168] = -1
+    live.map_time = 5.
+    assert live.step(Pose(.34, .26, 0.), 5.).linear < 0.
+    assert live.step(Pose(.02, .05, 0.), 5.1).angular == -live.turn
+    drift = live.step(Pose(-.14, .03, -.12), 5.3)
+    assert drift.angular == -live.turn
+    assert drift.linear == drift.lateral == 0.

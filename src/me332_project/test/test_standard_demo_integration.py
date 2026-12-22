@@ -847,19 +847,44 @@ def test_standard_flat_links_camera_and_goal_gait(options, enabled):
     assert params['settle_time'] == .8
 
 
-@pytest.mark.parametrize('online,gui,display', [
-    (True, True, ':1'), (True, False, ':1'), (True, False, ''), (False, True, ':1'),
+def test_exploration_shuts_down_only_its_isolated_gazebo_recording():
+    from launch.actions import EmitEvent, TimerAction
+
+    source = PROJECT / 'src/me332_go2/launch/base.launch.py'
+    spec = importlib.util.spec_from_file_location('base_lidar_launch', source)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    context = SimpleNamespace(is_shutdown=False, environment={})
+    for shared in ('', 'lab', 'me332_vision_maze_shared'):
+        context.environment['GZ_PARTITION'] = shared
+        action, = module.finish_exploration(None, context)
+        assert isinstance(action, EmitEvent)
+    context.environment['GZ_PARTITION'] = 'me332_vision_maze_2042'
+    stop, fallback = module.finish_exploration(None, context)
+    assert isinstance(stop, ExecuteProcess) and isinstance(fallback, TimerAction)
+    runtime = LaunchContext()
+    stop.process_description.prepare(runtime, stop)
+    assert {'gz', '/server_control', 'stop: true'} <= set(stop.process_description.final_cmd)
+    context.is_shutdown = True
+    assert module.finish_exploration(None, context) == []
+
+
+@pytest.mark.parametrize('mode,gui,display', [
+    ('online', True, ':1'), ('online', False, ':1'), ('online', False, ''),
+    ('explore', False, ''), ('explore', False, ':1'), ('off', True, ':1'),
 ])
 def test_flat_gui_rviz_uses_the_live_lidar_without_changing_world_physics(
-        tmp_path, monkeypatch, online, gui, display):
+        tmp_path, monkeypatch, mode, gui, display):
     from launch.actions import OpaqueFunction, SetEnvironmentVariable
     import yaml
 
     monkeypatch.setenv('DISPLAY', display)
     source = PROJECT / '标准迷宫仿真/标准迷宫仿真.sdf'
+    enabled = mode != 'off'
     context, actions = load_launch('base.launch.py', package='me332_go2', log_dir=tmp_path, world=str(source),
                                    world_name='standard_maze_flat', x='0', y='0', gui=str(gui).lower(),
-                                   online_maze=str(online).lower())
+                                   online_maze=str(mode == 'online').lower(),
+                                   maze_explore_dir=str(tmp_path) if mode == 'explore' else '')
     nodes = {}
     for action in actions:
         if isinstance(action, OpaqueFunction):
@@ -872,25 +897,35 @@ def test_flat_gui_rviz_uses_the_live_lidar_without_changing_world_physics(
                     nodes[entity.node_executable] = entity
     params, = evaluate_parameters(context, nodes['robot_state_publisher']._Node__parameters)
     robot = ET.fromstring(params['robot_description'])
-    lidar = robot.find("./gazebo[@reference='trunk']/sensor[@type='gpu_lidar']")
-    assert (lidar is not None) is online
-    assert (robot.find(".//sensor[@name='maze_rgb']") is not None) is online
+    lidar = robot.find("./gazebo[@reference='lidar']/sensor[@type='gpu_lidar']")
+    assert (lidar is not None) is enabled
+    assert (robot.find(".//sensor[@name='maze_rgb']") is not None) is enabled
     bridge = nodes['parameter_bridge']
     bridge.process_description.prepare(context, bridge)
     args = bridge.process_description.final_cmd
-    assert ('/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan' in args) is online
-    assert ('/maze/camera@sensor_msgs/msg/Image[gz.msgs.Image' in args) is online
-    assert ('/maze/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo' in args) is online
-    assert ('rviz2' in nodes) is (gui and online)
-    if online:
-        from me332_nav.maze_sensing import LIDAR_OFFSET
+    assert ('/scan/points@sensor_msgs/msg/PointCloud2[gz.msgs.PointCloudPacked' in args) is enabled
+    assert not any(arg.startswith('/scan@') for arg in args)
+    assert ('/maze/camera@sensor_msgs/msg/Image[gz.msgs.Image' in args) is enabled
+    assert ('/maze/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo' in args) is enabled
+    assert ('rviz2' in nodes) is (gui and mode == 'online')
+    if enabled:
+        from me332_go2.front_lidar import OFFSET, RPY
         check_go2_camera(robot)
-        joint = robot.find("./joint[@name='me332_lidar_joint'][@type='fixed']")
+        joint = robot.find("./joint[@name='lidar_joint'][@type='fixed']")
         assert joint.find('parent').get('link') == 'trunk'
-        assert joint.find('child').get('link') == lidar.findtext('gz_frame_id')
-        assert joint.find('origin').get('xyz').split() == lidar.findtext('pose').split()[:3]
-        assert tuple(map(float, lidar.findtext('pose').split()[:3])) == LIDAR_OFFSET
+        assert joint.find('child').get('link') == lidar.findtext('gz_frame_id') == 'lidar'
+        assert tuple(map(float, joint.find('origin').get('xyz').split())) == OFFSET
+        assert tuple(map(float, joint.find('origin').get('rpy').split())) == RPY
+        assert lidar.get('name') == 'L1_lidar' and lidar.find('pose') is None
+        assert len(robot.findall(".//sensor[@type='gpu_lidar']")) == 1
+        assert robot.find("link[@name='me332_lidar']") is None
         assert lidar.findtext('topic') == '/scan'
+        assert lidar.findtext('update_rate') == '10'
+        for axis, values in [('horizontal', (640, 1.396263, 4.8869)),
+                             ('vertical', (16, -.261799, .261799))]:
+            scan = lidar.find('lidar/scan/'+axis)
+            assert tuple(float(scan.findtext(k)) for k in ('samples', 'min_angle', 'max_angle')) == values
+        assert tuple(float(lidar.findtext('lidar/range/'+k)) for k in ('min', 'max', 'resolution')) == (.05, 10., .01)
         generated = ET.parse(tmp_path / 'champ-world.sdf').find('world')
         assert generated.findtext("plugin[@name='gz::sim::systems::Sensors']/render_engine") == 'ogre2'
         assert '--render-engine-server ogre ' not in gz_args + ' '
@@ -901,7 +936,7 @@ def test_flat_gui_rviz_uses_the_live_lidar_without_changing_world_physics(
         for tag in ('physics', "model[@name='goal_marker']", "model[@name='maze_walls']"):
             assert ET.tostring(generated.find(tag)) == ET.tostring(original.find(tag))
         assert generated.find("model[@name='standard_maze_double_sided_stairs']") is None
-    if online and gui:
+    if mode == 'online' and gui:
         viewer = nodes['rviz2']
         params, = evaluate_parameters(context, viewer._Node__parameters)
         assert params['use_sim_time'] is True
@@ -911,7 +946,7 @@ def test_flat_gui_rviz_uses_the_live_lidar_without_changing_world_physics(
         assert config['Global Options']['Fixed Frame'] == 'odom'
         displays = {d['Class']: d for d in config['Displays'] if d['Enabled']}
         assert displays['rviz_default_plugins/LaserScan']['Topic']['Value'] == '/scan'
-        assert 'rviz_default_plugins/PointCloud2' not in displays
+        assert displays['rviz_default_plugins/PointCloud2']['Topic']['Value'] == '/scan/points'
         maps = {d['Topic']['Value']: d for d in config['Displays']
                 if d['Enabled'] and d['Class'] == 'rviz_default_plugins/Map'}
         assert maps['/map']['Color Scheme'] == 'map' and maps['/map']['Draw Behind']

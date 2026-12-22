@@ -11,10 +11,12 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from scipy.spatial.transform import Rotation
-from sensor_msgs.msg import Image, LaserScan
+from sensor_msgs.msg import Image, PointCloud2
 
 from me332_go2.front_camera import IMAGE_TOPIC
+from me332_go2.front_lidar import CLOUD_TOPIC
 
+from .go2_lidar import LidarProjection
 from .lidar_explore import floor_center, magenta, stamp
 from .lidar_search import Mapping, ORIGIN, RES, SIZE, rot
 from .lidar_view import LidarView
@@ -54,7 +56,8 @@ class MazeMapper(Node):
         self.landmarks = {key: self.create_publisher(PoseStamped, '/maze/'+key, latched)
                           for key in ('goal', 'pickup')}
         self.create_subscription(Odometry, '/odom', self.odom, qos_profile_sensor_data)
-        self.listen(LaserScan, '/scan', self.scan)
+        self.lidar = LidarProjection(self)
+        self.listen(PointCloud2, CLOUD_TOPIC, self.cloud)
         self.listen(Image, IMAGE_TOPIC, self.camera)
         self.get_logger().info('Starting with an empty map, no landmarks or route')
 
@@ -86,15 +89,13 @@ class MazeMapper(Node):
             if pose is not None:
                 callback(msg, *pose)
 
-    def scan(self, msg, xyz, attitude):
+    def cloud(self, cloud, xyz, attitude):
+        tilt = Rotation.from_euler('xy', attitude.as_euler('xyz')[:2])
+        msg = self.lidar.convert(cloud, tilt, xyz[2])
+        if msg is None:
+            return
         angles = msg.angle_min + np.arange(len(msg.ranges))*msg.angle_increment
-        ranges = np.asarray(msg.ranges)
-        if not integrate_scan(self.grid, xyz, attitude, angles, ranges, msg.range_max):
-            if ranges.size and np.allclose(ranges, msg.range_min):
-                self.get_logger().warning(
-                    f'All {ranges.size} /scan beams report the minimum range ({msg.range_min:.3f} m). '
-                    'Check the Gazebo GPU lidar renderer. No map update.',
-                    throttle_duration_sec=5.)
+        if not integrate_scan(self.grid, xyz, attitude, angles, np.asarray(msg.ranges), msg.range_max):
             return
         grid = OccupancyGrid()
         grid.header.stamp, grid.header.frame_id = msg.header.stamp, 'odom'

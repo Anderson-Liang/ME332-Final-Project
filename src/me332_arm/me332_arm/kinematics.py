@@ -8,7 +8,7 @@ mount_z = 0.089
 upper = 0.245
 forearm = 0.300
 tool_offset = 0.096
-# The rear pose puts the jaws above the trunk and below the maze lidar.
+# Stow the jaws over the rear of the trunk, clear of the front camera and lidar.
 stow = (pi, -1.8, 1.95, pi / 2 - .15)
 limits = ((-pi, pi), (-2.12, 1.40), (0.0, 2.9), (-2.70, 2.60))
 work_yaw_limit = 1.35

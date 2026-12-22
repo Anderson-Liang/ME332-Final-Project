@@ -13,17 +13,25 @@ from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
+from rclpy.time import Time
 from scipy.spatial.transform import Rotation
-from sensor_msgs.msg import Image, Imu, LaserScan
+from sensor_msgs.msg import Image, Imu, PointCloud2
 
 from me332_go2.front_camera import IMAGE_TOPIC, OFFSET, focal_length
+from me332_go2.front_lidar import CLOUD_TOPIC, MIN_RANGE, OFFSET as LIDAR_OFFSET, RATE as LIDAR_RATE
 
+from .controller import Pose, WaypointFollower
+from .go2_lidar import LidarProjection
+from .goal_gait import GoalGait, RimHold
 from .lidar_search import (
     MOUNT, Mapping, ProgressWatch, angle, cell, corridor_heading, known_route, line_cells, lookahead,
     path_clear, plan, returns, rot, visual_waypoint, xy,
 )
 
 PARK_TOLERANCE = .065
+BODY_HEIGHT = .24
+PIVOT_ANGLE = .58
+ODOM_RATE = 40
 
 
 def clip(x, a, b):
@@ -140,11 +148,18 @@ class Explorer(Node):
         self.out = out
         out.mkdir(parents=True, exist_ok=True)
         self.f = (out / 'trace.jsonl').open('w', buffering=1)
-        self.create_subscription(LaserScan, '/scan', self.scan, qos_profile_sensor_data)
+        self.lidar = LidarProjection(self)
+        self.goal_gait = GoalGait.for_controller(self, normal_height=.04)
+        self.rim = RimHold()
+        self.dock = None
+        self.tilt = Rotation.identity()
+        self.mount = MOUNT
+        self.create_subscription(PointCloud2, CLOUD_TOPIC, self.cloud, qos_profile_sensor_data)
         self.create_subscription(Image, IMAGE_TOPIC, self.camera, qos_profile_sensor_data)
         self.create_subscription(Imu, '/imu_sensor_broadcaster/imu', self.imu, qos_profile_sensor_data)
         self.timer = self.create_timer(.10, self.tick)
-        self.odom_timer = self.create_timer(.025, self.publish_odom)
+        self.odom_tick = 0
+        self.odom_timer = self.create_timer(1./ODOM_RATE, self.publish_odom)
         self.scan_t = self.t0 = self.frame_t = None
         self.wall = time.monotonic()
         self.last_log = self.last_frame = 0.
@@ -181,6 +196,24 @@ class Explorer(Node):
         if event not in ('sample', 'circle_fit'):
             self.get_logger().info(str(msg))
 
+    def cloud(self, msg):
+        t = stamp(msg)
+        if self.scan_t is not None and t <= self.scan_t:
+            return
+        attitude = min(self.attitudes, key=lambda a: abs(a[0]-t), default=None)
+        if attitude is None or abs(attitude[0]-t) > .10:
+            self.safety = None
+            return self.drive()
+        _, pitch, roll = attitude
+        tilt = Rotation.from_euler('xy', [roll, pitch])
+        scan = self.lidar.convert(msg, tilt, BODY_HEIGHT)
+        if scan is None:
+            self.safety = None
+            return self.drive()
+        self.tilt = tilt
+        self.mount = tilt.apply(LIDAR_OFFSET)[:2]
+        self.scan(scan)
+
     def scan(self, msg):
         t = stamp(msg)
         if self.scan_t is not None and t <= self.scan_t:
@@ -193,12 +226,13 @@ class Explorer(Node):
         # Reacquire against the last good keyframe after a gap, without extrapolating.
         if dt > .25:
             self.motion_v[:] = 0.
-        if not self.map.update(a, z, self.motion_v * dt * .55, range_max=msg.range_max):
+        if not self.map.update(a, z, self.motion_v * dt * .55, range_max=msg.range_max, mount=self.mount):
             self.safety = None
             self.park_since = None
             self.drive()
             return
         self.scan_t = t
+        self.odom_tick = 0
         self.wall = time.monotonic()
         if self.t0 is None:
             self.t0 = t
@@ -216,19 +250,24 @@ class Explorer(Node):
 
     def publish_odom(self):
         now = self.get_clock().now()
-        if not self.localized(now.nanoseconds * 1e-9):
+        if not self.localized(now.nanoseconds * 1e-9) or self.odom_tick >= ODOM_RATE // LIDAR_RATE:
             return
         p = self.map.pose
-        # CHAMP needs a 40 Hz heartbeat, but stale scans must never refresh it.
+        # Anchor the first TF sample at acquisition, before holding this
+        # estimate for CHAMP's intervening 40 Hz ticks. Never stamp a held
+        # pose at the next lidar acquisition, even if the cloud arrives late.
         m = Odometry()
-        m.header.stamp = now.to_msg()
+        stamp_ns = round(self.scan_t*1e9) + self.odom_tick*(1_000_000_000 // ODOM_RATE)
+        m.header.stamp = Time(nanoseconds=stamp_ns).to_msg()
+        self.odom_tick += 1
         m.header.frame_id = 'odom'
         m.child_frame_id = 'base'
         m.pose.pose.position.x = float(p[0])
         m.pose.pose.position.y = float(p[1])
-        m.pose.pose.position.z = .24
-        m.pose.pose.orientation.z = math.sin(p[2] / 2)
-        m.pose.pose.orientation.w = math.cos(p[2] / 2)
+        m.pose.pose.position.z = BODY_HEIGHT
+        # The projected scan's TF cancels this same tilt at the physical lens.
+        q = m.pose.pose.orientation
+        q.x, q.y, q.z, q.w = (Rotation.from_euler('z', p[2]) * self.tilt).as_quat().tolist()
         local = rot(-p[2]) @ self.motion_v[:2]
         m.twist.twist.linear.x = float(local[0])
         m.twist.twist.linear.y = float(local[1])
@@ -300,11 +339,13 @@ class Explorer(Node):
         self.last_range = distance
         if close:
             self.near_t = ts
+            self.goal_gait.disc.observe_range(ts, distance)
         return True
 
-    def drive(self, v=0., w=0.):
+    def drive(self, v=0., w=0., lateral=0.):
         m = Twist()
         m.linear.x = float(v)
+        m.linear.y = float(lateral)
         m.angular.z = float(w)
         self.cmd.publish(m)
 
@@ -316,7 +357,7 @@ class Explorer(Node):
                            rejected_scans=self.map.rejected, camera_frames=self.cam_count,
                            final_estimate=self.map.pose.tolist(), sim=self.scan_t,
                            visual_center=None if self.target is None else self.target.tolist(),
-                           sensors=['/scan', IMAGE_TOPIC, '/imu_sensor_broadcaster/imu'],
+                           sensors=[CLOUD_TOPIC, IMAGE_TOPIC, '/imu_sensor_broadcaster/imu'],
                            goal='magenta_floor_circle', prior_waypoints=0,
                            prior_goal_coordinates=False, guard_stops=self.guard_stops)
         self.note('result', detail=outcome)
@@ -333,6 +374,7 @@ class Explorer(Node):
         self.last_range = 0.
         self.park_since = self.park_pose = self.visual_watch = None
         self.targets.clear()
+        self.dock = None
         self.path = []
         self.repair = None
         self.phase = 'explore'
@@ -341,13 +383,11 @@ class Explorer(Node):
     def guard(self, t):
         """Brake on the first close scan. Only persistent obstacles invalidate a path."""
         a, z = self.safety
-        near = (np.abs(a) < .49) & (z >= .06) & (z < .34)
-        # Mapping discards sub-20 cm returns; the brake must also catch them.
-        mapped = near & returns(a, z)
-        near &= mapped | (z <= .20)
-        # Reject isolated speckles, retaining the original dense-return brake.
+        near = (np.abs(a) < .49) & (z > MIN_RANGE) & (z < .34)
+        # The front sensor sees very close speckles. Require a contiguous
+        # cluster at short range, or broad support across the braking cone.
         dense = np.convolve(near, np.ones(6, int), mode='valid').max() >= 4
-        if not dense and mapped.sum() <= 12:
+        if not dense and np.count_nonzero(near & (z > .20)) <= 12:
             self.blocked_since = None
             return False
         if self.blocked_since is None:
@@ -367,6 +407,14 @@ class Explorer(Node):
             return True
         self.park_since = self.park_pose = None
         if t - self.blocked_since >= .35:
+            # A side wall 0.60 m from the body passes only 0.31 m from
+            # the lens mid-turn. Keep the planned pivot if the return
+            # lies outside the body's turning radius. Never translate here.
+            if self.path and np.min(z[near]) > .18:
+                _, error = self.route_heading(p)
+                if abs(error) >= PIVOT_ANGLE and not self.watch.stalled(p[:2], t):
+                    self.drive(0., math.copysign(.49, error))
+                    return True
             if self.path:
                 self.abandon('obstacle', t)
             if self.target is not None:
@@ -421,6 +469,8 @@ class Explorer(Node):
                       camera_frames=self.cam_count, center_guidance=self.center_guidance,
                       target=None if self.target is None else self.target.tolist())
         self.center_guidance = False
+        distance = None if self.target is None else float(np.linalg.norm(self.target - p[:2]))
+        self.goal_gait.update(distance, t)
         if self.guard(t):
             return
         if self.target is not None:
@@ -459,6 +509,8 @@ class Explorer(Node):
             return
         if self.visual_watch and self.visual_watch.stalled(p[:2], t):
             return self.release_target('no_progress')
+        if near and self.rim.waiting(t, dist, self.tilt.magnitude(), self.get_logger()):
+            return self.drive()
         waypoint = visual_waypoint(self.map.grid, p[:2], self.target)
         if waypoint is None:
             # Keep the last good observation while the next scans update the map.
@@ -466,6 +518,22 @@ class Explorer(Node):
             return self.drive()
         delta = waypoint - p[:2]
         e = angle(math.atan2(delta[1], delta[0]) - p[2])
+        if near and dist < .80 and np.array_equal(waypoint, self.target):
+            # Capture the measured approach direction before the camera
+            # passes the centre. A few cm of gait sway then require a small
+            # lateral correction instead of a large yaw change on the rim.
+            if self.dock is None and dist > .40 and abs(e) < .32:
+                heading = angle(p[2]+e)
+                self.dock = WaypointFollower([self.target], heading, max_linear=.21, max_angular=.40)
+                self.dock.initial_yaw = heading
+            if self.dock is not None:
+                self.dock.waypoints = (self.target,)
+                cmd = self.dock.step(Pose(*p))
+                return self.drive(cmd.linear, cmd.angular, cmd.lateral)
+        if near and age > .35 and dist < .40 and abs(e) < .55:
+            # After the disc leaves view use the last close fit and lidar
+            # pose. Short, yawing steps can stall on the raised rim.
+            return self.drive(.14*math.cos(e), lateral=.14*math.sin(e))
         speed = clip(dist * .55, .035, .17) if abs(e) < .32 else 0.
         self.drive(speed, clip(2. * e, -.40, .40))
 
@@ -486,6 +554,11 @@ class Explorer(Node):
         self.path = []
         self.watch = None
         self.deadline = t + .30
+
+    def route_heading(self, p):
+        ix = int(np.argmin(np.sum((xy(self.path) - p[:2])**2, axis=1)))
+        dx, dy = lookahead(self.map.grid, self.path, ix) - p[:2]
+        return ix, angle(math.atan2(dy, dx) - p[2])
 
     def explore(self, t, p):
         self.phase = 'explore'
@@ -517,23 +590,20 @@ class Explorer(Node):
                 return self.drive(0., .44)
             self.repairs = 0
             self.start_route(mode, t, p)
-        points = xy(self.path)
-        ix = int(np.argmin(np.sum((points - p[:2])**2, axis=1)))
+        ix, error = self.route_heading(p)
         connector = line_cells(cell(p[:2]), self.path[ix])
         if not path_clear(self.map.grid, self.path[ix:]) or not path_clear(
                 self.map.grid, connector, clear=0.):
             self.abandon('map_changed', t, ix)
             return self.drive()
-        dx, dy = lookahead(self.map.grid, self.path, ix) - p[:2]
-        error = angle(math.atan2(dy, dx) - p[2])
         a, z = self.safety
         mask = returns(a, z)
-        local = np.c_[z[mask] * np.cos(a[mask]), z[mask] * np.sin(a[mask])] + MOUNT
+        local = np.c_[z[mask] * np.cos(a[mask]), z[mask] * np.sin(a[mask])] + self.mount
         center = corridor_heading(local, error)
         if center is not None:
             self.center_guidance = True
             error = .30 * error + .70 * center
-        speed = .21 * math.cos(error) if abs(error) < .58 else 0.
+        speed = .21 * math.cos(error) if abs(error) < PIVOT_ANGLE else 0.
         self.drive(speed, clip(2. * error, -.49, .49))
 
     def start_route(self, mode, t, p):

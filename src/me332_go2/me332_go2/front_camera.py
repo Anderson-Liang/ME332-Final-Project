@@ -1,7 +1,7 @@
 """Go2 front_camera calibration, in trunk coordinates (+X forward, +Y left, +Z up).
 
 Matches camera_joint_front and the optional RGB sensor in go2_description.
-Keep the other EXTERNAL_SENSORS disabled so they don't duplicate the maze lidar.
+Load the L1 separately to keep the optional depth and duplicate RGB cameras off.
 """
 import math
 

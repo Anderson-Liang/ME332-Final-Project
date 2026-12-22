@@ -9,11 +9,14 @@ from rclpy.node import Node
 from rclpy.time import Time
 
 from me332_nav import lidar_explore as nav
+from me332_nav.go2_lidar import BINS, STEP
 from me332_nav.lidar_search import ProgressWatch, xy
 
 
 @pytest.fixture
 def explorer(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
     outputs = {}
 
     def publisher(node, message, topic, depth):
@@ -25,6 +28,7 @@ def explorer(tmp_path, monkeypatch):
     monkeypatch.setattr(Node, 'create_subscription', lambda *a: None)
     monkeypatch.setattr(Node, 'create_timer', lambda *a: None)
     monkeypatch.setattr(Node, 'get_logger', lambda self: SimpleNamespace(info=lambda msg: None))
+    monkeypatch.setattr('me332_nav.goal_gait.AsyncParameterClient', lambda *_: Mock())
     clock = SimpleNamespace(seconds=10.)
     clock.now = lambda: Time(seconds=clock.seconds)
     monkeypatch.setattr(Node, 'get_clock', lambda self: clock)
@@ -34,7 +38,8 @@ def explorer(tmp_path, monkeypatch):
     node.wall = node.last_frame = time.monotonic()
     node.frame_t = 10.
     node.map.grid[135:201, 135:186] = -10
-    node.safety = (np.linspace(-np.pi, np.pi, 720), np.full(720, 2.))
+    angles = -np.pi + STEP*np.arange(BINS)
+    node.safety = (angles, np.where(np.abs(angles) < np.deg2rad(100.), 2., np.nan))
     try:
         yield node, outputs, clock
     finally:
@@ -127,11 +132,76 @@ def test_guard_brakes_on_transient_but_replans_only_after_persistent_wall(explor
     assert len(list(node.out.glob('guard-*.npz'))) == 1
 
 
+def test_front_lidar_allows_ordered_pivot_past_side_wall_but_never_advances(explorer):
+    node, outputs, clock = explorer
+    route(node)
+    node.map.pose[2] = math.pi/2  # Route points right while the head sees the side wall.
+    a, z = node.safety
+    z[(a > -.25) & (a < .1)] = .31
+    node.tick()
+    stop = outputs['/cmd_vel'][-1]
+    assert stop.linear.x == stop.angular.z == 0.
+    clock.seconds = node.scan_t = node.frame_t = 10.5
+    node.tick()
+    turn = outputs['/cmd_vel'][-1]
+    assert node.path and turn.linear.x == 0. and turn.angular.z < 0.
+    z[abs(a) < .12] = .09
+    clock.seconds = node.scan_t = node.frame_t = 10.6
+    node.tick()
+    assert not node.path and outputs['/cmd_vel'][-1].linear.x == 0.
+
+
+def test_independent_explorer_publishes_scan_tilt_in_odom(explorer):
+    from scipy.spatial.transform import Rotation
+    node, outputs, _ = explorer
+    node.tilt = Rotation.from_euler('xy', [.08, -.07])
+    node.map.pose[2] = .52
+    node.publish_odom()
+    q = outputs['/odom'][-1].pose.pose.orientation
+    attitude = Rotation.from_quat([q.x, q.y, q.z, q.w])
+    np.testing.assert_allclose(attitude.as_euler('xyz'), [.08, -.07, .52])
+
+
+def test_odom_heartbeat_starts_at_the_scan_stamp_and_cannot_overwrite_the_next_scan(explorer):
+    node, outputs, clock = explorer
+    for tick in range(5):
+        clock.seconds = 10.017 + .025*tick
+        node.publish_odom()
+    times = [nav.stamp(m) for m in outputs['/odom']]
+    assert times == pytest.approx([10., 10.025, 10.05, 10.075])
+
+
+def test_explorer_requires_a_fresh_imu_for_each_new_cloud(explorer):
+    from unittest.mock import Mock
+    from sensor_msgs.msg import PointCloud2
+    from scipy.spatial.transform import Rotation
+    node, outputs, clock = explorer
+    node.lidar.convert = Mock(return_value=object())
+    node.scan = Mock()
+    cloud = PointCloud2()
+    cloud.header.stamp = Time(seconds=10.1).to_msg()
+    node.attitudes.append((9.7, .2, .2))
+    node.cloud(cloud)
+    assert node.safety is None and outputs['/cmd_vel'][-1].linear.x == 0.
+    node.publish_odom()
+    assert not outputs['/odom']
+    node.lidar.convert.assert_not_called()
+    node.attitudes.append((10.08, -.07, .08))
+    node.cloud(cloud)
+    node.scan.assert_called_once_with(node.lidar.convert.return_value)
+    expected = Rotation.from_euler('xy', [.08, -.07]).apply([.28945, 0., -.046825])
+    np.testing.assert_allclose(node.mount, expected[:2])
+    # A delayed packet must not replace the tilt or invalidate the newer scan.
+    cloud.header.stamp = clock.now().to_msg()
+    node.cloud(cloud)
+    node.lidar.convert.assert_called_once()
+
+
 def test_sparse_close_noise_does_not_trigger_wall_brake(explorer):
     node, outputs, _ = explorer
     lock(node)
     _, z = node.safety
-    z[330:395:5] = .10
+    z[BINS//2-30:BINS//2+35:5] = .10
     node.tick()
     assert outputs['/cmd_vel'][-1].linear.x > 0
 
@@ -244,7 +314,7 @@ def test_unusable_scan_stops_without_reusing_previous_free_space(explorer):
     clock.seconds = 10.1
     msg = LaserScan()
     msg.header.stamp = clock.now().to_msg()
-    msg.ranges = [math.inf] * 720
+    msg.ranges = [math.nan] * BINS
     node.scan(msg)
     node.tick()
     node.publish_odom()
@@ -266,7 +336,7 @@ def test_scan_passes_sensor_range_limit_to_mapping(explorer):
     msg = LaserScan()
     msg.header.stamp = clock.now().to_msg()
     msg.range_max = 4.0
-    msg.ranges = [.6] * 720
+    msg.ranges = [.6] * BINS
     node.scan(msg)
 
     assert captured.get('range_max') == 4.0
@@ -308,6 +378,65 @@ def test_final_blind_spot_requires_a_recent_close_fit(explorer):
     node.tick()
     assert node.result is None
     assert outputs['/cmd_vel'][-1].linear.x == 0
+
+
+def test_confirmed_blind_approach_uses_a_full_stride_without_turning_on_the_rim(explorer):
+    node, outputs, clock = explorer
+    lock(node)
+    node.target = np.array([.09, -.02])
+    clock.seconds = node.scan_t = node.frame_t = 11.
+    node.tick()
+    advance = outputs['/cmd_vel'][-1]
+    assert advance.angular.z == 0.
+    assert advance.linear.x > .12 and advance.linear.y < 0.
+    assert advance.linear.y/advance.linear.x == pytest.approx(-2/9)
+    node.map.pose[0] = .06
+    clock.seconds = node.scan_t = node.frame_t = 11.2
+    node.tick()
+    assert outputs['/cmd_vel'][-1].linear.x == outputs['/cmd_vel'][-1].linear.y == 0.
+
+
+def test_scanner_holds_heading_and_settles_a_rear_foot_on_the_disc_rim(explorer):
+    from scipy.spatial.transform import Rotation
+    node, outputs, clock = explorer
+    lock(node)
+    node.target = np.array([.64, 0.])
+    node.tick()
+    assert outputs['/cmd_vel'][-1].linear.x > .17
+    node.map.pose[:] = [.40, -.04, 0.]
+    node.tilt = Rotation.from_euler('y', -.23)
+    clock.seconds = node.frame_t = node.scan_t = 10.4
+    node.tick()
+    hold = outputs['/cmd_vel'][-1]
+    assert hold.linear.x == hold.linear.y == hold.angular.z == 0.
+    node.tilt = Rotation.identity()
+    clock.seconds = node.frame_t = node.scan_t = 10.9
+    node.tick()
+    forward = outputs['/cmd_vel'][-1]
+    assert forward.linear.x > .17 and forward.linear.y > 0.
+    assert forward.angular.z == 0.
+
+
+def test_scanner_approach_raises_hind_feet_only_after_center_confirmation(explorer):
+    from concurrent.futures import Future
+    node, _, clock = explorer
+    gait = node.goal_gait
+    ack = Future()
+    gait.client.set_parameters.return_value = ack
+    for i in range(5):
+        t = 9.6 + .1*i
+        node.observe_center(t, np.array([.47, .01]), .47)
+    node.tick()
+    assert gait.client.set_parameters.call_args.args[0][0].value == .05
+    ack.set_result(SimpleNamespace(results=[SimpleNamespace(successful=True)]))
+    node.map.pose[0] = .22
+    clock.seconds = node.scan_t = node.frame_t = 10.9
+    node.tick()
+    assert gait.applied == .05
+    node.map.pose[0] = .40
+    clock.seconds = node.scan_t = node.frame_t = 11.6
+    node.tick()
+    assert gait.client.set_parameters.call_args.args[0][0].value == .04
 
 
 def test_near_lock_survives_blind_spot_and_reports_after_settling(explorer):
