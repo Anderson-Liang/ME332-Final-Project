@@ -34,7 +34,7 @@ def test_semantic_resets_use_private_standard_stair_gaits(tmp_path, monkeypatch)
         assert params['rl_entry_duration'] == '1.2'
         assert params['rl_landing_fade'] == '1.0'
         assert params['rl_head'] == str(go2/'config/rl_residual.json')
-        assert params['swing_height'] == '0.04'
+        assert params['swing_height'] == '0.03'
         profile = Path(params['champ_profile'])
         assert profile.is_relative_to(tmp_path)
         gait = yaml.safe_load((profile/'gait.yaml').read_text())

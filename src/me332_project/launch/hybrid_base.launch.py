@@ -31,6 +31,7 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 import xacro
 
+from me332_go2 import STANDARD_SWING_HEIGHT
 from me332_go2.champ_project import configure_flat, configure_maze_camera, gazebo_view
 from me332_go2.champ_startup import FLAT_CONTROLLERS
 from me332_go2.description import configure_robot
@@ -238,7 +239,7 @@ def launch_setup(context):
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument("swing_height", default_value="0.04",
+        DeclareLaunchArgument("swing_height", default_value=str(STANDARD_SWING_HEIGHT),
                               description="Normal CHAMP swing clearance in metres"),
         DeclareLaunchArgument("goal_camera", default_value="false"),
         DeclareLaunchArgument("world", description="Absolute path to the Gazebo SDF world"),

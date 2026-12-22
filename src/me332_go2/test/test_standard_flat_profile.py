@@ -30,14 +30,14 @@ def test_standard_flat_course_gets_a_private_profile_with_standard_swing_height(
     assert (profile / 'controllers.yaml').is_file()
 
 
-def test_lidar_flat_course_keeps_its_existing_clearance_profile(tmp_path, flat_profiles):
+def test_lidar_flat_course_uses_standard_swing_height(tmp_path, flat_profiles):
     output = tmp_path / 'launch'
     output.mkdir()
 
     profile = flat_profile_for_course(flat_profiles, output, 'standard_maze_flat', True)
 
     assert profile == output / 'lidar_flat_gait'
-    assert yaml.safe_load((profile / 'gait.yaml').read_text())['swing_height'] == .04
+    assert yaml.safe_load((profile / 'gait.yaml').read_text())['swing_height'] == .03
 
 
 def test_other_flat_world_keeps_the_shared_ordinary_gait(tmp_path, flat_profiles):

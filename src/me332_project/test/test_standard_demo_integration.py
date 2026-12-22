@@ -237,7 +237,7 @@ def test_standard_demo_launch_forwards_configuration_without_a_shell(tmp_path):
     assert command[command.index('--output') + 1] == str(tmp_path / 'out')
     assert command[command.index('--gui') + 1] == 'true'
     assert command[command.index('--workspace-root') + 1] == str(tmp_path)
-    assert command[command.index('--swing-height') + 1] == '0.04'
+    assert command[command.index('--swing-height') + 1] == '0.03'
     assert command[command.index('--goal-high-step') + 1] == 'true'
     assert command[command.index('--record') + 1] == 'false'
     assert process.shell is False
@@ -251,7 +251,7 @@ def test_standard_demo_command_uses_packaged_launch_and_world(tmp_path):
     assert command[:4] == ['ros2', 'launch', 'me332_project', 'hybrid_base.launch.py']
     assert f'world:={WORLDS}/me332_standard_stairs.sdf' in command
     assert 'world_name:=standard_maze' in command
-    assert 'swing_height:=0.04' in command
+    assert 'swing_height:=0.03' in command
     assert 'goal_camera:=true' in command
     assert 'rl_entry_duration:=1.2' in command
     assert f'champ_profile:={tmp_path}/out/champ-speed-profile' in command
@@ -582,7 +582,7 @@ def test_hybrid_base_defaults_prepare_exclusive_champ_and_rl_controllers_without
                     prepared.append(entity)
     champ = next(a for a in prepared if isinstance(a, Node) and a.node_executable.endswith('/quadruped_controller_node'))
     params, = evaluate_parameters(context, champ._Node__parameters)
-    assert params['gait.swing_height'] == .04
+    assert params['gait.swing_height'] == .03
     robot = ET.fromstring(params['urdf'])
     rgb = robot.find("./gazebo[@reference='front_camera']/sensor[@name='maze_rgb']")
     assert (rgb is not None) is camera

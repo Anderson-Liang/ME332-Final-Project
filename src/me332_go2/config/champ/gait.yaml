@@ -4,4 +4,4 @@ backward_landing_softness: 0.70
 backward_stop_transition_s: 0.08
 backward_stop_support_hold_s: 0.145
 backward_stop_per_foot_unload: 1.0
-swing_height: 0.018
+swing_height: 0.03

@@ -85,7 +85,7 @@ class RotationAcceptance:
                          "gz_partition": os.environ["GZ_PARTITION"],
                          "trials": [], "outcome": "running",
                          "position_tolerance_m": .05, "safety_drift_limit_m": .20,
-                         "rotation_swing_height_m": .03, "flat_swing_height_m": .04,
+                         "rotation_swing_height_m": .03, "flat_swing_height_m": .03,
                          **source_manifest()}
 
     def swing_height(self):
