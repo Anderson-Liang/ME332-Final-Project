@@ -36,6 +36,7 @@ from me332_go2.champ_project import (
 )
 from me332_go2.champ_startup import FLAT_CONTROLLERS
 from me332_go2.description import configure_robot
+from me332_go2.front_camera import CAMERA_BRIDGE
 from me332_go2.plugin_environment import controller_plugin_environment
 from me332_go2.rl_policy import default_rl_root
 
@@ -80,7 +81,7 @@ def launch_setup(context):
         bridge_topics.append("/me332/lidar/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan")
         bridge_remaps.append(("/me332/lidar/scan", "/scan"))
     if camera:
-        bridge_topics.append("/maze/camera@sensor_msgs/msg/Image[gz.msgs.Image")
+        bridge_topics.extend(CAMERA_BRIDGE)
     if online:
         bridge_topics.append("/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan")
     bridge = Node(

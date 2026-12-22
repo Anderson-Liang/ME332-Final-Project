@@ -16,6 +16,7 @@ from nav_msgs.msg import Odometry
 from controller_manager_msgs.srv import ListControllers
 from control_msgs.msg import JointTrajectoryControllerState
 from rclpy.qos import qos_profile_sensor_data
+from me332_arm.kinematics import stow
 from me332_nav.cargo_safety import CONTROLLER_JOINTS
 
 from me332_nav.stairs import LANE_Y, SURFACES, WIDTH
@@ -36,7 +37,7 @@ def recovery_arm_problem(observation, feedback, now):
         return 'Arm sensor observation is missing or stale'
     if observation[1] != 'empty':
         return f'Gripper still holds {observation[1]}'
-    goals = {'arm_controller': (0., -1.4, 2.25, .72),
+    goals = {'arm_controller': stow,
              'gripper_controller': (.026, .026)}
     for name, target in goals.items():
         state = feedback.get(name)

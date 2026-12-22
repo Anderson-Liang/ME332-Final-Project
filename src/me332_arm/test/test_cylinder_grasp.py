@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from me332_arm.controller import ArmNode, Observation
-from me332_arm.kinematics import Pose, forward, target_from_world, tool_offset
+from me332_arm.controller import ARM_JOINTS, ArmNode, Observation
+from me332_arm.kinematics import Pose, forward, stow, target_from_world, tool_offset
 
 
 def test_horizontal_tool_axis_compensates_for_tilted_base():
@@ -27,7 +27,10 @@ class MotionFeedback(ArmNode):
         self.pitch = pi / 2
         self.path, self.grips, self.attachments = [], [], []
         self.base = Pose((0., 0., .34), (0., 0., 0., 1.))
-        self._controller_state = {}
+        self._controller_state = {'arm_controller': {
+            'joint_names': ARM_JOINTS, 'feedback': (0., *stow[1:]), 'reference': (), 'error': (),
+        }}
+        self.trajectories = []
 
     def get_parameter(self, _):
         return SimpleNamespace(value=self.name)
@@ -49,7 +52,9 @@ class MotionFeedback(ArmNode):
 
     def _trajectory(self, client, joints, positions, seconds):
         assert client is self._arm
+        self.trajectories.append((positions, seconds))
         for goal in positions:
+            self._controller_state['arm_controller']['feedback'] = goal
             local, self.pitch = forward(goal)
             self.point = self.base.transform(local)
             if self.closed and self.lifts:
@@ -108,20 +113,52 @@ def test_standard_transport_retracts_and_raises_cargo_before_the_first_riser(nam
     node.held, node.closed = name, True
     node._carry()
     x, y, z = node.base.inverse_transform(node.path[-1][0])
-    assert .36 < x <= .40
+    assert -.15 < x < 0.
     assert y == pytest.approx(0.)
-    assert .09 <= z <= .12
+    assert .17 <= z <= .21
     # At a measured pre-switch body height of 23 cm even the cube's
     # circumscribed sphere must clear the 20 cm tread by over 4 cm.
     assert .23 + z - .045 * 3**.5 - .20 > .04
 
 
-def test_debug_course_carry_preserves_original_stow_pose():
-    from me332_arm.kinematics import stow
+def test_debug_course_carry_uses_the_same_rear_pose():
     node = MotionFeedback('me332_blue_cube')
     node.held, node.closed = node.name, True
     node._carry()
     assert node.base.inverse_transform(node.path[-1][0]) == pytest.approx(forward(stow)[0])
+
+
+def test_rear_pick_and_carry_turn_only_while_folded():
+    node = MotionFeedback('start_red_ball')
+    node._controller_state['arm_controller']['feedback'] = stow
+    node._pick('red')
+    node._carry()
+    turns = [node.trajectories[0], node.trajectories[-1]]
+    for (poses, seconds), (start, end) in zip(turns, [(pi, 0.), (0., pi)]):
+        assert poses[-1][0] == pytest.approx(end)
+        for pose in poses:
+            assert pose[1:] == stow[1:]
+            assert abs(pose[0] - start) * len(poses) / seconds <= 2.4
+            start = pose[0]
+    assert node.trajectories[-2][0][-1] == (0., *stow[1:])
+    assert node.held == 'start_red_ball'
+    count = len(node.trajectories)
+    node._carry()
+    assert all(goal == stow for poses, _ in node.trajectories[count:] for goal in poses)
+    node._face_front(node._observe())
+    assert node.trajectories[-1][0][-1] == (0., *stow[1:])
+    count = len(node.trajectories)
+    node._face_front(node._observe())
+    assert len(node.trajectories) == count
+
+
+def test_missing_target_does_not_swing_arm_into_camera_view():
+    node = MotionFeedback()
+    node._controller_state['arm_controller']['feedback'] = stow
+    node.get_parameter = lambda _: SimpleNamespace(value='start_red_ball')
+    with pytest.raises(RuntimeError, match='absent'):
+        node._pick('red')
+    assert not node.trajectories
 
 
 def test_off_axis_standard_cube_clears_both_fingers_before_closing():

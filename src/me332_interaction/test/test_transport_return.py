@@ -2,6 +2,7 @@ import math
 
 import pytest
 
+from me332_arm.kinematics import stow
 from me332_interaction import transport
 
 
@@ -44,7 +45,7 @@ def test_controller_ownership_requires_feedback_and_excludes_rl():
 def test_recovery_requires_fresh_empty_gripper_and_settled_arm_feedback():
     feedback = {
         'arm_controller': (10., ('yaw', 'shoulder', 'elbow', 'wrist'),
-                           (0., -1.4, 2.25, .72), (0., 0., 0., 0.)),
+                           stow, (0., 0., 0., 0.)),
         'gripper_controller': (10., ('left', 'right'), (.026, .026), (0., 0.)),
     }
     assert transport.recovery_arm_problem((10., 'empty', None), feedback, 10.) is None

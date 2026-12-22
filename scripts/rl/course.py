@@ -21,8 +21,12 @@ def vec(values):
 
 def add_arm(base, cargo):
     """Rigid stow equivalent. Fixed boxes preserve link masses, COMs and inertias."""
+    yaw, a, b, c = arm.stow
+    turret = ET.SubElement(base, 'body', name='arm_mount', pos=vec([arm.mount_x, 0., arm.mount_z]),
+                           quat=vec([math.cos(yaw/2), 0, 0, math.sin(yaw/2)]))
+
     def box(name, mass, xyz, size, pitch=0.):
-        body = ET.SubElement(base, 'body', name=name, pos=vec(xyz),
+        body = ET.SubElement(turret, 'body', name=name, pos=vec(xyz),
                              quat=vec([math.cos(pitch/2), 0, math.sin(pitch/2), 0]))
         ET.SubElement(body, 'geom', type='box', mass=str(mass),
                       size=vec(np.array(size)/2), contype='0', conaffinity='0')
@@ -30,8 +34,7 @@ def add_arm(base, cargo):
     def along(xyz, length, pitch):
         return xyz + np.array([length*math.cos(pitch), 0, -length*math.sin(pitch)])
 
-    mount = np.array([arm.mount_x, 0., arm.mount_z])
-    _, a, b, c = arm.stow
+    mount = np.zeros(3)
     elbow = along(mount, arm.upper, a)
     wrist = along(elbow, arm.forearm, a+b)
     box('turret', .11, mount-[0, 0, .021], [.068, .076, .046])
@@ -42,7 +45,7 @@ def add_arm(base, cargo):
         center = along(wrist, .073, a+b+c) + [0, sign*(.031 if cargo else .053), 0]
         box(f'finger{sign}', .023, center, [.088, .012, .024], a+b+c)
     if cargo:
-        box('cube', .032, arm.forward(arm.stow)[0], [.05]*3)
+        box('cube', .032, along(wrist, arm.tool_offset, a+b+c), [.05]*3)
 
 
 def scene(cfg, cargo=False, flat=False):

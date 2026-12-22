@@ -4,6 +4,7 @@ import time
 
 import pytest
 
+from me332_arm.kinematics import stow
 from me332_nav.cargo_safety import CargoSafety
 from me332_nav.stairs_navigator import StairsNavigator
 
@@ -15,7 +16,7 @@ def monitor():
         'crate 1.5 0 .7 0 0 0 1')))
     for name, joints, positions in [
         ('arm_controller', ['arm_yaw_joint', 'arm_shoulder_joint', 'arm_elbow_joint', 'arm_wrist_joint'],
-         [0., -1.4, 2.25, .72]),
+         stow),
         ('gripper_controller', ['gripper_left_joint', 'gripper_right_joint'], [0., 0.])]:
         safety.receive_controller(name, SimpleNamespace(joint_names=joints,
             feedback=SimpleNamespace(positions=positions, velocities=[0.]*len(joints))))
@@ -24,9 +25,6 @@ def monitor():
 
 def test_cargo_check_accepts_stowed_live_arm_and_measured_clearance():
     safety = monitor()
-    # The declared stow pose places the palm about 0.428 m from its mount.
-    # This is farther than the former 0.35 m geometric threshold.
-    safety.objects['palm'] = (1.9277, 0., .809, 0., 0., 0., 1.)
     assert safety.problem('crate', half_height=.025) is None
     assert safety.minimum_clearance == pytest.approx(.375)
 
@@ -38,12 +36,11 @@ def test_short_stairs_require_the_raised_transport_pose_for_standard_targets(nam
     safety = monitor()
     safety.held = name
     safety.objects[name] = safety.objects.pop('crate')
-    assert 'stowed transport pose' in safety.problem(name)
-    stamp, names, _, velocities = safety.feedback['arm_controller']
-    raised = solve((.39, 0., .10))
-    safety.feedback['arm_controller'] = (stamp, names, raised, velocities)
     assert safety.problem(name) is None
-    safety.feedback['arm_controller'] = (stamp, names, (.31, *raised[1:]), velocities)
+    stamp, names, _, velocities = safety.feedback['arm_controller']
+    safety.feedback['arm_controller'] = (stamp, names, solve((.39, 0., .10)), velocities)
+    assert 'stowed transport pose' in safety.problem(name)
+    safety.feedback['arm_controller'] = (stamp, names, (stow[0]-.31, *stow[1:]), velocities)
     assert 'stowed transport pose' in safety.problem(name)
 
 

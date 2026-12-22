@@ -541,6 +541,28 @@ def test_standard_demo_cleanup_stops_only_the_process_group_it_started():
             process.wait(timeout=3)
 
 
+def check_go2_camera(robot):
+    from ament_index_python.packages import get_package_share_directory
+    from me332_go2 import front_camera
+
+    # Compare with the installed Go2 model, independent of our projection math.
+    vendor = Path(get_package_share_directory('go2_description')) / 'xacro/gazebo.xacro'
+    native = ET.parse(vendor).find(".//gazebo[@reference='front_camera']/sensor[@name='front_camera']")
+    sensor, = robot.findall(".//sensor[@type='camera']")
+    assert sensor is robot.find("./gazebo[@reference='front_camera']/sensor[@name='maze_rgb']")
+    mount = robot.find("./joint[@name='camera_joint_front']/origin")
+    assert tuple(map(float, mount.get('xyz').split())) == front_camera.OFFSET
+    assert tuple(map(float, mount.get('rpy').split())) == (0., 0., 0.)
+    assert sensor.find('pose') is None
+    assert sensor.findtext('gz_frame_id') == sensor.findtext('camera/optical_frame_id') == 'front_camera'
+    assert sensor.findtext('topic') == '/maze/camera'
+    assert sensor.findtext('camera/camera_info_topic') == '/maze/camera_info'
+    for tag in ('update_rate', 'camera/horizontal_fov', 'camera/image/width', 'camera/image/height',
+                'camera/clip/near', 'camera/clip/far', 'camera/noise/mean', 'camera/noise/stddev'):
+        assert float(sensor.findtext(tag)) == float(native.findtext(tag)), tag
+    assert sensor.findtext('camera/noise/type') == native.findtext('camera/noise/type')
+
+
 @pytest.mark.parametrize('options,camera', [({}, False), ({'goal_camera': 'true'}, True)])
 def test_hybrid_base_defaults_prepare_exclusive_champ_and_rl_controllers_without_starting_gazebo(options, camera):
     from launch.actions import OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable
@@ -562,14 +584,15 @@ def test_hybrid_base_defaults_prepare_exclusive_champ_and_rl_controllers_without
     params, = evaluate_parameters(context, champ._Node__parameters)
     assert params['gait.swing_height'] == .04
     robot = ET.fromstring(params['urdf'])
-    rgb = robot.find("./gazebo[@reference='trunk']/sensor[@name='maze_rgb']")
+    rgb = robot.find("./gazebo[@reference='front_camera']/sensor[@name='maze_rgb']")
     assert (rgb is not None) is camera
     bridge = next(a for a in prepared if isinstance(a, Node) and a.node_executable == 'parameter_bridge')
     bridge.process_description.prepare(context, bridge)
     assert ('/maze/camera@sensor_msgs/msg/Image[gz.msgs.Image' in bridge.process_description.final_cmd) is camera
+    assert ('/maze/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo' in bridge.process_description.final_cmd) is camera
     if camera:
         from launch.logging import launch_config
-        assert rgb.findtext('topic') == '/maze/camera'
+        check_go2_camera(robot)
         world = ET.parse(Path(launch_config.log_dir) / 'champ-world.sdf').find('world')
         source = ET.parse(WORLDS / 'me332_standard_stairs.sdf').find('world')
         assert world.find("./plugin[@name='gz::sim::systems::Sensors']") is not None
@@ -857,9 +880,11 @@ def test_flat_gui_rviz_uses_the_live_lidar_without_changing_world_physics(
     args = bridge.process_description.final_cmd
     assert ('/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan' in args) is online
     assert ('/maze/camera@sensor_msgs/msg/Image[gz.msgs.Image' in args) is online
+    assert ('/maze/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo' in args) is online
     assert ('rviz2' in nodes) is (gui and online)
     if online:
         from me332_nav.maze_sensing import LIDAR_OFFSET
+        check_go2_camera(robot)
         joint = robot.find("./joint[@name='me332_lidar_joint'][@type='fixed']")
         assert joint.find('parent').get('link') == 'trunk'
         assert joint.find('child').get('link') == lidar.findtext('gz_frame_id')

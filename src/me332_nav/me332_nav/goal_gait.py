@@ -9,6 +9,8 @@ from rclpy.parameter_client import AsyncParameterClient
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
 
+from me332_go2.front_camera import IMAGE_TOPIC
+
 from .lidar_explore import floor_center, magenta, stamp
 
 
@@ -69,7 +71,7 @@ class GoalGait:
             if active is None or active():
                 gait.disc.observe(image)
 
-        node.create_subscription(Image, "/maze/camera", image_received, qos_profile_sensor_data)
+        node.create_subscription(Image, IMAGE_TOPIC, image_received, qos_profile_sensor_data)
         return gait
 
     def update(self, distance, now):

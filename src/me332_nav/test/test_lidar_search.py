@@ -26,20 +26,17 @@ def test_project_and_recover_circle_center_not_a_goal_coordinate():
     t=np.linspace(0,2*np.pi,100)
     c=np.array([1.08,.07])
     f=c+.4*np.c_[np.cos(t),np.sin(t)]
-    x=f[:,0]-.19; y=f[:,1]; h=.36; a=.36
-    depth=x*np.cos(a)+h*np.sin(a)
-    v=(-x*np.sin(a)+h*np.cos(a))/depth
-    u=y/depth
-    fx=160/np.tan(1.22/2)
-    im=np.c_[160-fx*u,120+fx*v]
-    np.testing.assert_allclose(floor_center(im,320,240),c,atol=.002)
+    x=f[:,0]-.32715
+    fx=640/np.tan(2.094/2)
+    im=np.c_[640-fx*f[:,1]/x,360+fx*.26297/x]
+    np.testing.assert_allclose(floor_center(im,1280,720),c,atol=.002)
 
 def test_magenta_disc_not_cyan_start():
     import cv2
-    im=np.zeros((240,320,3),np.uint8)
-    cv2.ellipse(im,(200,170),(34,18),0,0,360,(0,255,255),-1)
+    im=np.zeros((720,1280,3),np.uint8)
+    cv2.ellipse(im,(800,510),(136,54),0,0,360,(0,255,255),-1)
     assert magenta(im) is None
-    cv2.ellipse(im,(200,170),(34,18),0,0,360,(255,0,255),-1)
+    cv2.ellipse(im,(800,510),(136,54),0,0,360,(255,0,255),-1)
     assert magenta(im) is not None
 
 def test_sideways_jitter_does_not_count_as_progress():

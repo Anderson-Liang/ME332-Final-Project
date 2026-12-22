@@ -10,13 +10,14 @@ from me332_nav.goal_gait import GoalDisc, GoalGait
 def frame(t, distance=.52, color=(255, 0, 255), encoding='rgb8'):
     # Project a horizontal 40 cm radius disc using the forward camera mount.
     a = np.linspace(0, 2*np.pi, 200)
-    x, y = distance + .4*np.cos(a) - .19, .4*np.sin(a)
-    f = 160/np.tan(.61)
-    depth = x*np.cos(.36) + .36*np.sin(.36)
-    uv = np.c_[160 - f*y/depth, 120 + f*(.36*np.cos(.36) - x*np.sin(.36))/depth]
-    pixels = np.zeros((240, 320, 3), np.uint8)
+    x, y = distance + .4*np.cos(a) - .32715, .4*np.sin(a)
+    # Clip at the near plane before projecting arcs that cross behind the lens.
+    x = np.maximum(x, .1)
+    f = 640/np.tan(2.094/2)
+    uv = np.c_[640 - f*y/x, 360 + f*(.22 + .04297)/x]
+    pixels = np.zeros((720, 1280, 3), np.uint8)
     cv2.fillConvexPoly(pixels, uv.round().astype(np.int32), color)
-    msg = Image(height=240, width=320, step=960, encoding=encoding, data=pixels.tobytes())
+    msg = Image(height=720, width=1280, step=3840, encoding=encoding, data=pixels.tobytes())
     msg.header.stamp.sec = int(t)
     msg.header.stamp.nanosec = round((t-int(t))*1e9)
     return msg

@@ -52,7 +52,7 @@
       <origin xyz="0.188 0 0.089"/>
       <parent link="${parent}"/><child link="me332_turret_link"/>
       <axis xyz="0 0 1"/>
-      <limit lower="-1.35" upper="1.35" effort="18" velocity="2.4"/>
+      <limit lower="${-pi}" upper="${pi}" effort="18" velocity="2.4"/>
       <dynamics damping="0.12" friction="0.02"/>
     </joint>
 
@@ -92,10 +92,11 @@
   </xacro:macro>
 
   <xacro:macro name="me332_arm_control">
-    <xacro:me332_joint_interface name="arm_yaw_joint" initial="0" kp="65" kd="1.2" effort="18"/>
-    <xacro:me332_joint_interface name="arm_shoulder_joint" initial="-1.4" kp="100" kd="1.8" effort="24"/>
-    <xacro:me332_joint_interface name="arm_elbow_joint" initial="2.25" kp="65" kd="0.82" effort="18"/>
-    <xacro:me332_joint_interface name="arm_wrist_joint" initial="0.72" kp="12" kd="0.045" effort="8"/>
+    <!-- Spawn in the raised rear stow used by me332_arm.kinematics. -->
+    <xacro:me332_joint_interface name="arm_yaw_joint" initial="${pi}" kp="65" kd="1.2" effort="18"/>
+    <xacro:me332_joint_interface name="arm_shoulder_joint" initial="-1.8" kp="100" kd="1.8" effort="24"/>
+    <xacro:me332_joint_interface name="arm_elbow_joint" initial="1.95" kp="65" kd="0.82" effort="18"/>
+    <xacro:me332_joint_interface name="arm_wrist_joint" initial="${pi/2 - 0.15}" kp="12" kd="0.045" effort="8"/>
     <xacro:me332_joint_interface name="gripper_left_joint" initial="0.026" kp="330" kd="2.6" effort="22"/>
     <xacro:me332_joint_interface name="gripper_right_joint" initial="0.026" kp="330" kd="2.6" effort="22"/>
   </xacro:macro>

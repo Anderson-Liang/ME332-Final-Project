@@ -4,6 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from me332_arm.kinematics import stow
 from me332_interaction import transport as candidate
 
 @pytest.fixture
@@ -22,7 +23,7 @@ def mission(monkeypatch):
     m.stairs_state = 'succeeded'
     m.gait_status = 'settling'
     m.cargo_reading = (10., 'empty', None)
-    m.arm_feedback = {'arm_controller': (10., ('a','b','c','d'), (0.,-1.4,2.25,.72), (0.,)*4),
+    m.arm_feedback = {'arm_controller': (10., ('a','b','c','d'), stow, (0.,)*4),
                       'gripper_controller': (10., ('a','b'), (.026,.026), (0.,)*2)}
     m.velocity = SimpleNamespace(publish=Mock())
     m.return_route = candidate.CargoReturn()

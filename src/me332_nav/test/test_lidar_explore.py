@@ -423,10 +423,9 @@ def test_floor_projection_compensates_roll_and_pitch_with_camera_offset():
     center = np.array([1.25, .14])
     xyz = np.c_[center + .4 * np.c_[np.cos(t), np.sin(t)], np.full(len(t), -.22)]
     attitude = Rotation.from_euler('xyz', [.10, .06, 0.])
-    body = attitude.inv().apply(xyz) - [.19, 0., .14]
-    camera = Rotation.from_euler('y', -.36).apply(body)
-    pixels = [160, 120] - (160 / np.tan(.61)) * camera[:, 1:] / camera[:, :1]
-    got = nav.floor_center(pixels, 320, 240, pitch=.42, roll=.10)
+    camera = attitude.inv().apply(xyz) - [.32715, 0., .04297]
+    pixels = [640, 360] - (640 / np.tan(2.094/2)) * camera[:, 1:] / camera[:, :1]
+    got = nav.floor_center(pixels, 1280, 720, pitch=.06, roll=.10)
     np.testing.assert_allclose(got, center, atol=.005)
 
 
@@ -434,19 +433,30 @@ def test_floor_projection_compensates_roll_and_pitch_with_camera_offset():
 def test_center_fit_uses_visible_arcs_on_both_sides_of_the_gripper(distance, y):
     import cv2
     t = np.linspace(0, math.tau, 400)
-    x, lateral = distance + .4 * np.cos(t) - .19, y + .4 * np.sin(t)
-    depth = x*np.cos(.36) + .36*np.sin(.36)
-    pixels = np.c_[-lateral, .36*np.cos(.36) - x*np.sin(.36)]
-    pixels = np.array([160, 120]) + (160 / np.tan(.61)) * pixels / depth[:, None]
-    image = np.zeros((240, 320, 3), np.uint8)
+    depth = np.maximum(distance + .4 * np.cos(t) - .32715, .1)
+    lateral = y + .4 * np.sin(t)
+    f = 640 / np.tan(2.094/2)
+    pixels = np.c_[640 - f*lateral/depth, 360 + f*.26297/depth]
+    image = np.zeros((720, 1280, 3), np.uint8)
     cv2.fillPoly(image, [pixels.round().astype(np.int32)], (255, 0, 255))
-    # Palm, both fingers and the visible nose, from the existing front camera.
-    image[71:119, 102:218] = 0
-    image[105:180, 105:118] = 0
-    image[105:180, 202:215] = 0
-    cv2.fillPoly(image, [np.array([[55,239], [160,155], [265,239]])], (0,0,0))
+    # Mask the middle of the disc, preserving only the outer arcs.
+    image[:, 610:670] = 0
     contour = nav.magenta(image)
     assert contour is not None
-    got = nav.floor_center(contour[-1], 320, 240)
+    got = nav.floor_center(contour[-1], 1280, 720)
     assert got is not None
     np.testing.assert_allclose(got, [distance, y], atol=.045)
+
+
+def test_level_camera_recovers_disc_position_with_visible_vertical_rim():
+    import cv2
+    angle = np.linspace(0, math.tau, 400)
+    x = 1.60 + .40*np.cos(angle) - .32715
+    y = .40*np.sin(angle)
+    f = 640 / np.tan(2.094/2)
+    edges = np.vstack([np.c_[640 - f*y/x, 360 + f*z/x] for z in (.26297, .28297)])
+    image = np.zeros((720, 1280, 3), np.uint8)
+    cv2.fillConvexPoly(image, cv2.convexHull(edges.round().astype(np.int32)), (255, 121, 255))
+    arc = nav.magenta(image)
+    got = nav.floor_center(arc[-1], 1280, 720, body_height=.22)
+    np.testing.assert_allclose(got, [1.60, 0.], atol=.025)

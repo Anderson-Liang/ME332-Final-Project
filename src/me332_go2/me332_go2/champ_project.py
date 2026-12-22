@@ -11,6 +11,8 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 import yaml
 
+from . import front_camera as camera
+
 LEGS = {"left_front": "FL", "right_front": "FR", "left_hind": "RL", "right_hind": "RR"}
 
 
@@ -101,13 +103,25 @@ def configure_maze_camera(description, world, output, *, use_egl, lidar_plugin=N
             </lidar>
           </sensor>
         </gazebo>"""))
-    robot.append(ET.fromstring("""<gazebo reference="trunk">
+    # SDFormat folds the fixed front_camera joint into the trunk. Apply its
+    # transform exactly once, including in the navigation projection.
+    joint = robot.find("./joint[@name='camera_joint_front']")
+    if (joint is None or joint.get('type') != 'fixed'
+            or joint.find('parent').get('link') != 'trunk'
+            or joint.find('child').get('link') != 'front_camera'
+            or tuple(map(float, joint.find('origin').get('xyz').split())) != camera.OFFSET
+            or any(map(float, joint.find('origin').get('rpy', '0 0 0').split()))):
+        raise ValueError("Go2 front_camera mount does not match the maze calibration")
+    robot.append(ET.fromstring(f"""<gazebo reference="front_camera">
       <sensor name="maze_rgb" type="camera">
-        <pose>0.19 0 0.14 0 0.36 0</pose><topic>/maze/camera</topic>
-        <always_on>true</always_on><update_rate>8</update_rate>
-        <camera><horizontal_fov>1.22</horizontal_fov>
-          <image><width>320</width><height>240</height><format>R8G8B8</format></image>
-          <clip><near>0.04</near><far>8</far></clip>
+        <topic>{camera.IMAGE_TOPIC}</topic><gz_frame_id>front_camera</gz_frame_id>
+        <always_on>true</always_on><update_rate>{camera.RATE}</update_rate>
+        <camera><horizontal_fov>{camera.HORIZONTAL_FOV}</horizontal_fov>
+          <image><width>{camera.WIDTH}</width><height>{camera.HEIGHT}</height><format>R8G8B8</format></image>
+          <clip><near>{camera.NEAR}</near><far>{camera.FAR}</far></clip>
+          <noise><type>gaussian</type><mean>0.0</mean><stddev>0.007</stddev></noise>
+          <optical_frame_id>front_camera</optical_frame_id>
+          <camera_info_topic>{camera.INFO_TOPIC}</camera_info_topic>
         </camera>
       </sensor>
     </gazebo>"""))

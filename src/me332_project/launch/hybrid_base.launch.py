@@ -34,6 +34,7 @@ import xacro
 from me332_go2.champ_project import configure_flat, configure_maze_camera, gazebo_view
 from me332_go2.champ_startup import FLAT_CONTROLLERS
 from me332_go2.description import configure_robot
+from me332_go2.front_camera import CAMERA_BRIDGE
 from me332_go2.plugin_environment import controller_plugin_environment
 from me332_go2.rl_policy import default_rl_root
 
@@ -70,7 +71,7 @@ def launch_setup(context):
         arguments=[
             "/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock",
             "/model/me332_go2/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry",
-            *(["/maze/camera@sensor_msgs/msg/Image[gz.msgs.Image"] if camera else []),
+            *(CAMERA_BRIDGE if camera else ()),
             "/me332/contacts/target_red_ball@ros_gz_interfaces/msg/Contacts[gz.msgs.Contacts",
             "/me332/contacts/target_green_cyl@ros_gz_interfaces/msg/Contacts[gz.msgs.Contacts",
             "/me332/contacts/target_blue_cube@ros_gz_interfaces/msg/Contacts[gz.msgs.Contacts",

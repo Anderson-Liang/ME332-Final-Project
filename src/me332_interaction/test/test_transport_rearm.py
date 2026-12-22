@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 import pytest
+from me332_arm.kinematics import stow
 from me332_interaction import transport as candidate
 
 def make_mission(monkeypatch,success=True):
@@ -11,7 +12,7 @@ def make_mission(monkeypatch,success=True):
  m.position=(.8,.8,0.,10.);m.pending_controllers=None;m.controller_client=SimpleNamespace(service_is_ready=lambda:False)
  m.next_ready_check=0.;m.active_controllers={'joint_state_broadcaster','imu_sensor_broadcaster','joint_group_effort_controller','arm_controller','gripper_controller'}
  m.controller_read_at=10.;m.stairs_state='idle';m.controller_mode='champ';m.gait_status='idle'
- m.cargo_reading=(10.,'empty',None);m.arm_feedback={'arm_controller':(10.,('a','b','c','d'),(0.,-1.4,2.25,.72),(0.,)*4),'gripper_controller':(10.,('a','b'),(.026,.026),(0.,)*2)}
+ m.cargo_reading=(10.,'empty',None);m.arm_feedback={'arm_controller':(10.,('a','b','c','d'),stow,(0.,)*4),'gripper_controller':(10.,('a','b'),(.026,.026),(0.,)*2)}
  m.change=Mock();m.reset_for_next_request=Mock();m.placement_detail='placed'
  return m
 

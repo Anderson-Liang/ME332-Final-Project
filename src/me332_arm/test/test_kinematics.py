@@ -1,8 +1,12 @@
 import unittest
 from itertools import product
 from math import cos, dist, pi, sin
+from pathlib import Path
+from xml.etree import ElementTree as ET
 
-from me332_arm.kinematics import Pose, forward, solve, target_from_world, tool_offset
+import xacro
+
+from me332_arm.kinematics import Pose, forward, limits, solve, stow, target_from_world, tool_offset
 
 
 class TestKinematics(unittest.TestCase):
@@ -20,9 +24,32 @@ class TestKinematics(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unreachable"):
             solve((0.95, 0.0, -0.32))
 
-    def test_behind_mechanical_yaw_limit(self):
+    def test_low_targets_behind_the_forward_work_sector_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "limit"):
             solve((0.1, 0.2, -0.1))
+
+    def test_spawn_and_recovery_share_a_rear_pose_clear_of_the_trunk(self):
+        arm = Path(__file__).resolve().parents[1] / 'urdf/arm.xacro'
+        document = xacro.parse(f'''<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+            <xacro:include filename="{arm}"/><xacro:me332_arm parent="base_link"/>
+            <control><xacro:me332_arm_control/></control></robot>''')
+        xacro.process_doc(document)
+        robot = ET.fromstring(document.toxml())
+        for i, axis in enumerate(('yaw', 'shoulder', 'elbow', 'wrist')):
+            joint = f"joint[@name='arm_{axis}_joint']"
+            limit = robot.find(f"{joint}/limit")
+            self.assertEqual(tuple(float(limit.get(k)) for k in ('lower', 'upper')), limits[i])
+            initial = robot.findtext(f"control/{joint}/state_interface[@name='position']/param")
+            self.assertAlmostEqual(float(initial), stow[i])
+            self.assertTrue(limits[i][0] <= stow[i] <= limits[i][1])
+        self.assertEqual(limits[0], (-pi, pi))
+        self.assertEqual(stow[0], pi)
+        (x, y, z), pitch = forward(stow)
+        self.assertTrue(-.15 < x < 0.)
+        self.assertAlmostEqual(y, 0.)
+        self.assertAlmostEqual(pitch, pi/2)
+        # Clearance above the 114 mm trunk with a 90 mm cube in any orientation.
+        self.assertGreater(z - .045*3**.5 - .057, .04)
 
     def test_pose_round_trip_and_tool_tip(self):
         pose = Pose((1, 2, 3), (0, 0, 2 ** -0.5, 2 ** -0.5))

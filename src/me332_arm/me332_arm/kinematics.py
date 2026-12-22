@@ -8,8 +8,10 @@ mount_z = 0.089
 upper = 0.245
 forearm = 0.300
 tool_offset = 0.096
-stow = (0.0, -1.4, 2.25, 0.72)
-limits = ((-1.35, 1.35), (-2.12, 1.40), (0.0, 2.9), (-2.70, 2.60))
+# The rear pose puts the jaws above the trunk and below the maze lidar.
+stow = (pi, -1.8, 1.95, pi / 2 - .15)
+limits = ((-pi, pi), (-2.12, 1.40), (0.0, 2.9), (-2.70, 2.60))
+work_yaw_limit = 1.35
 
 
 def cross(a, b):
@@ -43,6 +45,10 @@ def solve(target, pitch=pi / 2):
     if not all(isfinite(value) for value in (*target, pitch)):
         raise ValueError("Target pose must be finite")
     yaw = atan2(y, x - mount_x)
+    # Reserve the rear sector for raised joint-space turns. Low Cartesian
+    # approaches from behind would drive the fingers through the trunk.
+    if abs(yaw) > work_yaw_limit:
+        raise ValueError(f"Target exceeds the forward manipulation yaw limit at {target!r}")
     wrist_r = hypot(x - mount_x, y) - tool_offset * cos(pitch)
     wrist_z = z - mount_z + tool_offset * sin(pitch)
     elbow_cos = (wrist_r**2 + wrist_z**2 - upper**2 - forearm**2) / (2 * upper * forearm)
@@ -58,8 +64,8 @@ def solve(target, pitch=pi / 2):
 
 
 def transport_pose(model):
-    """Share the exact commanded joint target with the stair safety monitor."""
-    return solve((.39, 0., .10)) if model.startswith(('target_', 'start_')) else stow
+    """Both courses keep cargo over the trunk in the same raised pose."""
+    return stow
 
 
 def forward(joints):

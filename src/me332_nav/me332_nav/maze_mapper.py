@@ -13,6 +13,8 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from scipy.spatial.transform import Rotation
 from sensor_msgs.msg import Image, LaserScan
 
+from me332_go2.front_camera import IMAGE_TOPIC
+
 from .lidar_explore import floor_center, magenta, stamp
 from .lidar_search import Mapping, ORIGIN, RES, SIZE, rot
 from .lidar_view import LidarView
@@ -53,7 +55,7 @@ class MazeMapper(Node):
                           for key in ('goal', 'pickup')}
         self.create_subscription(Odometry, '/odom', self.odom, qos_profile_sensor_data)
         self.listen(LaserScan, '/scan', self.scan)
-        self.listen(Image, '/maze/camera', self.camera)
+        self.listen(Image, IMAGE_TOPIC, self.camera)
         self.get_logger().info('Starting with an empty map, no landmarks or route')
 
     def listen(self, msg_type, topic, callback):
@@ -143,7 +145,8 @@ class MazeMapper(Node):
             return
         # Marker top stands 21 mm above the floor. Use current body height
         # and attitude rather than assuming a level camera during the trot.
-        local = floor_center(arc[-1], msg.width, msg.height, .36+pitch, xyz[2]+.14-.021, roll)
+        local = floor_center(arc[-1], msg.width, msg.height, pitch=pitch, roll=roll,
+                             body_height=xyz[2]-.021)
         if local is not None and np.linalg.norm(local) < 1.8:
             self.observe('goal', msg.header, xyz[:2] + rot(yaw) @ local)
 

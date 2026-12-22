@@ -16,6 +16,8 @@ from rclpy.qos import qos_profile_sensor_data
 from scipy.spatial.transform import Rotation
 from sensor_msgs.msg import Image, Imu, LaserScan
 
+from me332_go2.front_camera import IMAGE_TOPIC, OFFSET, focal_length
+
 from .lidar_search import (
     MOUNT, Mapping, ProgressWatch, angle, cell, corridor_heading, known_route, line_cells, lookahead,
     path_clear, plan, returns, rot, visual_waypoint, xy,
@@ -70,27 +72,43 @@ def magenta(image):
     return m['m10'] / m['m00'], m['m01'] / m['m00'], m['m00'], (x, y, w, h), hull.reshape(-1, 2)
 
 
-def floor_center(contour, width, height, pitch=.36, camera_height=.36, roll=0.):
-    """Fit an unclipped arc in a level frame, retaining the camera's body offset."""
+def _circle_fit(points):
+    a = np.c_[2 * points, np.ones(len(points))]
+    center = np.linalg.lstsq(a, np.sum(points**2, axis=1), rcond=None)[0][:2]
+    return center, np.linalg.norm(points - center, axis=1)
+
+
+def floor_center(contour, width, height, *, pitch=0., roll=0., body_height=None):
+    """Fit the disc in a level frame. Body height is relative to the disc top."""
     p = np.asarray(contour, dtype=float)
     p = p[(p[:, 0] > 2) & (p[:, 0] < width - 3) & (p[:, 1] > 2) & (p[:, 1] < height - 3)]
     if len(p) < 9:
         return None
-    fx = (width / 2) / math.tan(1.22 / 2)
+    fx = focal_length(width)
     rays = np.c_[np.ones(len(p)), (width / 2 - p[:, 0]) / fx, (height / 2 - p[:, 1]) / fx]
-    mount = Rotation.from_euler('y', .36)
-    attitude = Rotation.from_euler('xy', [roll, pitch - .36])
-    offset = attitude.apply([.19, 0., .14])
+    attitude = Rotation.from_euler('xy', [roll, pitch])
+    offset = attitude.apply(OFFSET)
     anchor = offset[:2]
-    camera_height += offset[2] - .14
-    rays = attitude.apply(mount.apply(rays))
+    # IMU-only exploration and goal gait have no measured body height.
+    camera_height = (.22 if body_height is None else body_height) + offset[2]
+    if camera_height <= 0:
+        return None
+    rays = attitude.apply(rays)
     rays = rays[rays[:, 2] < -.10]
     if len(rays) < 9:
         return None
     ground = -camera_height * rays[:, :2] / rays[:, 2:]
-    a = np.c_[2 * ground, np.ones(len(ground))]
-    c = np.linalg.lstsq(a, np.sum(ground**2, axis=1), rcond=None)[0][:2]
-    radii = np.linalg.norm(ground - c, axis=1)
+    c, radii = _circle_fit(ground)
+    # At a shallow viewing angle the outline may include the bottom of
+    # the 20 mm rim on the camera-facing side. Back-project those rays
+    # to the lower plane only when that makes the outline more circular.
+    facing = np.sum((ground - c) * ground, axis=1) < 0
+    if facing.any():
+        rim = ground.copy()
+        rim[facing] *= (camera_height + .020) / camera_height
+        corrected, distances = _circle_fit(rim)
+        if np.std(distances) < np.std(radii):
+            ground, c, radii = rim, corrected, distances
     radius = np.median(radii)
     if not (.27 < radius < .53 and np.std(radii) < .065
             and np.ptp(ground[:, 0]) > .16 and np.ptp(ground[:, 1]) > .24):
@@ -104,9 +122,10 @@ def floor_center(contour, width, height, pitch=.36, camera_height=.36, roll=0.):
             c += np.linalg.lstsq(delta / d[:, None], d - .40, rcond=None)[0]
         if np.median(abs(np.linalg.norm(ground - c, axis=1) - .40)) > .04:
             return None
-        center = anchor + c
-    else:
-        center = anchor + c * (.40 / radius)
+    elif body_height is None:
+        # Use the physical radius to recover scale only without odometry Z.
+        c *= .40 / radius
+    center = anchor + c
     if .29 < center[0] < 3.2 and abs(center[1]) < 2.:
         return center
     return None
@@ -122,7 +141,7 @@ class Explorer(Node):
         out.mkdir(parents=True, exist_ok=True)
         self.f = (out / 'trace.jsonl').open('w', buffering=1)
         self.create_subscription(LaserScan, '/scan', self.scan, qos_profile_sensor_data)
-        self.create_subscription(Image, '/maze/camera', self.camera, qos_profile_sensor_data)
+        self.create_subscription(Image, IMAGE_TOPIC, self.camera, qos_profile_sensor_data)
         self.create_subscription(Imu, '/imu_sensor_broadcaster/imu', self.imu, qos_profile_sensor_data)
         self.timer = self.create_timer(.10, self.tick)
         self.odom_timer = self.create_timer(.025, self.publish_odom)
@@ -250,7 +269,7 @@ class Explorer(Node):
                 continue
             _, pitch, roll = attitude
             h, w = img.shape[:2]
-            ctr = floor_center(contour, w, h, pitch=.36 + pitch, roll=roll)
+            ctr = floor_center(contour, w, h, pitch=pitch, roll=roll)
             if ctr is not None:
                 point = p[:2] + rot(p[2]) @ ctr
                 accepted = self.observe_center(ts, point, np.linalg.norm(ctr))
@@ -297,7 +316,7 @@ class Explorer(Node):
                            rejected_scans=self.map.rejected, camera_frames=self.cam_count,
                            final_estimate=self.map.pose.tolist(), sim=self.scan_t,
                            visual_center=None if self.target is None else self.target.tolist(),
-                           sensors=['/scan', '/maze/camera', '/imu_sensor_broadcaster/imu'],
+                           sensors=['/scan', IMAGE_TOPIC, '/imu_sensor_broadcaster/imu'],
                            goal='magenta_floor_circle', prior_waypoints=0,
                            prior_goal_coordinates=False, guard_stops=self.guard_stops)
         self.note('result', detail=outcome)

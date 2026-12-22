@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 import json
 import re
-from math import hypot, isfinite
+from math import hypot, isfinite, pi
 from threading import Event, Lock
 from time import monotonic, sleep
 
@@ -20,7 +20,7 @@ from std_srvs.srv import Trigger
 from trajectory_msgs.msg import JointTrajectoryPoint
 
 from me332_arm.kinematics import (
-    Pose, mount_x, mount_z, solve, stow, target_from_world, tool_offset, transport_pose,
+    Pose, mount_x, mount_z, solve, stow, target_from_world, tool_offset, work_yaw_limit,
 )
 from me332_arm.diagnostics import grasp_failure_diagnostics
 
@@ -252,6 +252,41 @@ class ArmNode(Node):
     def _grip(self, gap):
         self._trajectory(self._gripper, GRIPPER_JOINTS, [(gap, gap)], 0.65)
 
+    def _turn_folded(self, start, end):
+        """Turn only the turret. Ease in/out below the 2.4 rad/s yaw limit."""
+        points = []
+        for i in range(1, 13):
+            t = i / 12
+            yaw = start + (end - start) * t**2 * (3 - 2*t)
+            points.append((yaw, *stow[1:]))
+        self._trajectory(self._arm, ARM_JOINTS, points, 2.4 * abs(end - start) / pi)
+
+    def _arm_yaw(self):
+        joints = self._joint_state_snapshot("arm_controller")["feedback"]
+        if len(joints) != len(ARM_JOINTS):
+            raise RuntimeError("Missing arm joint feedback before yaw rotation")
+        return joints[0]
+
+    def _face_front(self, state):
+        # A flat pick goes directly to place, without an intervening walk.
+        yaw = self._arm_yaw()
+        if abs(yaw) <= work_yaw_limit:
+            return state
+        self._turn_folded(yaw, 0.)
+        current = self._observe()
+        if current.held != state.held:
+            raise RuntimeError("Gripper state changed while unfolding the arm")
+        return current
+
+    def _stow(self):
+        if self._arm_yaw() > work_yaw_limit:
+            # Repeated carry requests should not swing the load forward.
+            self._trajectory(self._arm, ARM_JOINTS, [stow], 1.8)
+            return
+        # Finish lifting clear of the head before sweeping over the back.
+        self._trajectory(self._arm, ARM_JOINTS, [(0., *stow[1:])], 1.8)
+        self._turn_folded(0., stow[0])
+
     def _tip(self, state):
         return state.poses["palm"].transform((tool_offset, 0.0, 0.0))
 
@@ -292,6 +327,9 @@ class ArmNode(Node):
         state = self._ready()
         if state.held != "empty":
             raise RuntimeError(f"Gripper already holds {state.held}")
+        if name not in state.poses:
+            raise RuntimeError(f"{name} is absent from the current Gazebo world")
+        state = self._face_front(state)
         cube = self._cube_position(state, name)
         if name == "target_green_cyl":
             return self._pick_cylinder(name, state, cube)
@@ -407,6 +445,7 @@ class ArmNode(Node):
         name = state.held
         if name == "empty" or name not in state.poses:
             raise RuntimeError("Gripper has no observed cube to place")
+        state = self._face_front(state)
         base = state.poses["arm_base"]
         x, y = free_cargo_target(
             state.poses, name, self.get_parameter("deposit_x").value,
@@ -428,7 +467,7 @@ class ArmNode(Node):
         self._cartesian((x, y, 0.17), 1.4, steps=3)
         if name == 'target_blue_cube':
             self._grip(OPEN)
-        self._trajectory(self._arm, ARM_JOINTS, [stow], 1.4)
+        self._stow()
         state = self._observe()
         # A flat ball can roll during retraction. Check its release pose
         # while still checking the empty gripper after stowing.
@@ -448,15 +487,11 @@ class ArmNode(Node):
         name = self._ready().held
         if name == "empty":
             raise RuntimeError("Gripper has no cube for transport")
-        # The short treads can put the second riser under the gripper before
-        # either front foot steps up. Retract the load and keep it above the
-        # trunk while the base changes stance. Preserve the long-course pose.
-        carry = transport_pose(name)
-        self._trajectory(self._arm, ARM_JOINTS, [carry], 1.8)
+        self._stow()
         state = self._observe()
         point = self._cube_position(state, name)
         body_relative_z = state.poses["arm_base"].inverse_transform(point)[2]
-        if state.held != name or body_relative_z < (.06 if carry != stow else -.06):
+        if state.held != name or body_relative_z < .14:
             raise RuntimeError(f"Transport pose could not retain {name} at trunk height")
         message = f"Stowed {name} for transport, world z={point[2]:.3f} m"
         self._status(message)

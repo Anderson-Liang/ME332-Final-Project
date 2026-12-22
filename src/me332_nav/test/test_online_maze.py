@@ -276,13 +276,36 @@ def test_mapping_starts_unknown_and_only_clears_the_measured_corridor():
     np.testing.assert_array_equal(grid, before)
 
 
-def test_red_ball_pickup_uses_camera_projection_and_body_pose():
-    rgb = np.zeros((240, 320, 3), np.uint8)
-    cv2.circle(rgb, (83, 139), 12, (154, 0, 0), -1)
+@pytest.mark.parametrize('occluded', [False, True])
+def test_red_ball_pickup_uses_camera_projection_and_body_pose(occluded):
+    rgb = np.zeros((720, 1280, 3), np.uint8)
+    cv2.circle(rgb, (471, 514), 27, (154, 0, 0), -1)
+    if occluded:
+        # At the Go2 lens height a folded finger cuts through the red ball.
+        rgb[:, 466:483] = 0
     xyz = np.array([2., -1., .258])
     point = red_ball(rgb, xyz, Rotation.from_euler('z', math.pi/2))
     assert point == pytest.approx((1.72, -.06), abs=.025)
     assert red_ball(rgb[:, :, ::-1], xyz, Rotation.identity()) is None
+
+
+def test_red_ball_projection_tracks_camera_offset_during_body_tilt():
+    xyz = np.array([.1, -.3, .25])
+    attitude = Rotation.from_euler('xyz', [.08, -.06, .42])
+    ball = np.array([1.1, -.16, .045])
+    x, y, z = attitude.inv().apply(ball-xyz) - [.32715, 0., .04297]
+    focal = 640 / math.tan(2.094/2)
+    pixel = round(640 - focal*y/x), round(360 - focal*z/x)
+    rgb = np.zeros((720, 1280, 3), np.uint8)
+    cv2.circle(rgb, pixel, round(focal*.045/x), (100, 0, 0), -1)
+    np.testing.assert_allclose(red_ball(rgb, xyz, attitude), ball[:2], atol=.005)
+
+
+def test_two_distant_red_strips_do_not_form_a_gripper_occluded_ball():
+    rgb = np.zeros((720, 1280, 3), np.uint8)
+    rgb[490:542, 445:455, 0] = 255
+    rgb[490:542, 489:499, 0] = 255
+    assert red_ball(rgb, np.array([0., 0., .258]), Rotation.identity()) is None
 
 
 @pytest.mark.parametrize('direction', [-1, 1])
