@@ -149,7 +149,7 @@ class Explorer(Node):
         out.mkdir(parents=True, exist_ok=True)
         self.f = (out / 'trace.jsonl').open('w', buffering=1)
         self.lidar = LidarProjection(self)
-        self.goal_gait = GoalGait.for_controller(self)
+        self.goal_gait = GoalGait.for_controller(self, normal_height=.04)
         self.rim = RimHold()
         self.dock = None
         self.tilt = Rotation.identity()

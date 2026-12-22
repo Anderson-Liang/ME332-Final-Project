@@ -11,7 +11,6 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 import yaml
 
-from . import STANDARD_SWING_HEIGHT
 from . import front_camera as camera
 from .front_lidar import attach_lidar
 
@@ -40,7 +39,8 @@ def flat_profile_for_course(flat_profiles, output, world_name, explore):
     copytree(flat_profiles, profile)
     gait_path = profile / 'gait.yaml'
     gait = yaml.safe_load(gait_path.read_text())
-    gait['swing_height'] = STANDARD_SWING_HEIGHT
+    # Keep the raised goal disc clearance while reducing the flat course's foot lift.
+    gait['swing_height'] = .04 if explore else .03
     gait_path.write_text(yaml.safe_dump(gait))
     return profile
 

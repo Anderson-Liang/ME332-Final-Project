@@ -72,16 +72,16 @@ RViz 以 Go2 为中心，直接显示 `/map` 占用栅格。点击窗口左边�
 
 机载 RGB 相机固定在 Go2 的 `front_camera` 连杆上，水平朝前，水平视场约 120°。图像话题 `/maze/camera` 输出 1280×720、15 Hz 的画面，`/maze/camera_info` 发布对应内参。[安装位置与投影说明](src/me332_nav/README.md#go2-前置相机)
 
-`flat` 和 `stairs` 都在最后一段用机载相机识别终点紫盘。最近 0.6 秒内有两帧识别结果与里程计距离相符，且机身距圆心不超过 50 cm 时，CHAMP 抬腿高度切到 5 cm。进入圆心 10 cm 范围或退到 65 cm 以外后，恢复 3 cm 常规步高。没有视觉确认时保持常规步高。机载相机不控制 Gazebo 窗口视角。
+`flat` 和 `stairs` 都在最后一段用机载相机识别终点紫盘。最近 0.6 秒内有两帧识别结果与里程计距离相符，且机身距圆心不超过 50 cm 时，CHAMP 抬腿高度切到 5 cm。进入圆心 10 cm 范围或退到 65 cm 以外后，恢复各自的常规步高。没有视觉确认时保持常规步高。机载相机不控制 Gazebo 窗口视角。
 
 | 任务 | 常规步高 → 紫盘 → 恢复 | 在验收目录中搜索 `Applied runtime gait.swing_height` |
 | --- | --- | --- |
 | `flat` 两张平地图 | 3 → 5 → 3 cm | `flat/launch.log` 和 `backtrack/launch.log` |
-| `stairs` | 3 → 5 → 3 cm | `stairs/scene/launch.log` |
+| `stairs` | 4 → 5 → 4 cm | `stairs/scene/launch.log` |
 
 要对比固定步高，可在 `ros2 launch me332_project standard_flat.launch.py gui:=true` 或 `ros2 launch me332_project standard_maze_demo.launch.py gui:=true` 后加 `goal_high_step:=false`。
 
-`stairs`、Qwen 窗口 `console` 和自动搬运验收 `semantic` 共用 **CHAMP → RL → CHAMP** 的控制顺序。平地使用 CHAMP 对角小跑，支撑期 0.14 秒，常规抬腿高度 3 cm，前进速度上限 0.50 m/s，转向角速度上限 1.80 rad/s。经过物体旁的窄道和取放前对位时仍使用低速闭环控制。
+`stairs`、Qwen 窗口 `console` 和自动搬运验收 `semantic` 共用 **CHAMP → RL → CHAMP** 的控制顺序。平地使用 CHAMP 对角小跑，支撑期 0.14 秒，常规抬腿高度 4 cm，前进速度上限 0.50 m/s，转向角速度上限 1.80 rad/s。经过物体旁的窄道和取放前对位时仍使用低速闭环控制。
 
 机器人在首阶前确认四脚稳定承重，交给 RL 后用 1.2 秒仿真时间平滑过渡。上阶、顶部平台和下阶连续使用 RL。四脚越过最后一级并在对侧平地站稳后才切回 CHAMP。空载和搬运自动验收都对照控制器回读与足端接触时间，检查从首阶接触到四脚落地期间没有控制权切换。
 

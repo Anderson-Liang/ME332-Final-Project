@@ -436,7 +436,7 @@ def test_scanner_approach_raises_hind_feet_only_after_center_confirmation(explor
     node.map.pose[0] = .40
     clock.seconds = node.scan_t = node.frame_t = 11.6
     node.tick()
-    assert gait.client.set_parameters.call_args.args[0][0].value == .03
+    assert gait.client.set_parameters.call_args.args[0][0].value == .04
 
 
 def test_near_lock_survives_blind_spot_and_reports_after_settling(explorer):

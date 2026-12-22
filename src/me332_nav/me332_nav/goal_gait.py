@@ -9,7 +9,6 @@ from rclpy.parameter_client import AsyncParameterClient
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
 
-from me332_go2 import STANDARD_SWING_HEIGHT
 from me332_go2.front_camera import IMAGE_TOPIC
 
 
@@ -29,7 +28,7 @@ class RimHold:
 class GoalDisc:
     """Keep the higher stride while the camera passes over the disc and loses sight."""
 
-    def __init__(self, normal_height=STANDARD_SWING_HEIGHT):
+    def __init__(self, normal_height=.03):
         self.normal_height = normal_height
         self.hits = deque(maxlen=2)
         self.raised = False
@@ -74,7 +73,7 @@ class GoalDisc:
 class GoalGait:
     """Serialize CHAMP parameter changes without blocking the navigation timer."""
 
-    def __init__(self, client, logger, *, normal_height=STANDARD_SWING_HEIGHT):
+    def __init__(self, client, logger, *, normal_height=.03):
         self.disc = GoalDisc(normal_height)
         self.client = client
         self.logger = logger
@@ -82,12 +81,12 @@ class GoalGait:
         self.pending = None
 
     @classmethod
-    def for_controller(cls, node, *, normal_height=STANDARD_SWING_HEIGHT):
+    def for_controller(cls, node, *, normal_height=.03):
         return cls(AsyncParameterClient(node, "/quadruped_controller_node"),
                    node.get_logger(), normal_height=normal_height)
 
     @classmethod
-    def attach(cls, node, *, normal_height=STANDARD_SWING_HEIGHT, active=None):
+    def attach(cls, node, *, normal_height=.03, active=None):
         gait = cls.for_controller(node, normal_height=normal_height)
 
         def image_received(image):
