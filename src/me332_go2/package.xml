@@ -10,12 +10,18 @@
   <depend>gz_plugin_vendor</depend>
   <depend>gz_sim_vendor</depend>
   <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>controller_manager_msgs</exec_depend>
   <exec_depend>control_msgs</exec_depend>
   <exec_depend>control_input_msgs</exec_depend>
   <exec_depend>controller_manager</exec_depend>
+  <exec_depend>forward_command_controller</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>go2_description</exec_depend>
+  <exec_depend>gz_msgs_vendor</exec_depend>
+  <exec_depend>gz_transport_vendor</exec_depend>
   <exec_depend>gz_quadruped_hardware</exec_depend>
+  <exec_depend>gz_ros2_control</exec_depend>
   <exec_depend>imu_sensor_broadcaster</exec_depend>
   <exec_depend>joint_state_broadcaster</exec_depend>
   <exec_depend>joint_trajectory_controller</exec_depend>
@@ -24,16 +30,21 @@
   <exec_depend>me332_arm</exec_depend>
   <exec_depend>nav_msgs</exec_depend>
   <exec_depend>position_controllers</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
   <exec_depend>ros_gz_bridge</exec_depend>
   <exec_depend>ros_gz_sim</exec_depend>
+  <exec_depend>rviz2</exec_depend>
+  <exec_depend>rviz_default_plugins</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>std_msgs</exec_depend>
   <exec_depend>std_srvs</exec_depend>
   <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>trajectory_msgs</exec_depend>
   <exec_depend>unitree_guide_controller</exec_depend>
   <exec_depend>xacro</exec_depend>
+  <test_depend>ament_cmake_pytest</test_depend>
   <export>
     <build_type>ament_cmake</build_type>
   </export>

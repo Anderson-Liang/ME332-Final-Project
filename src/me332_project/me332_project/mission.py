@@ -26,6 +26,9 @@ class Mission(Node):
             name: self.create_client(Trigger, f'/me332/{name}')
             for name in ('arm_ready', 'navigate', 'pick', 'place')
         }
+        self.finishing = False
+        if self.declare_parameter('finish_maze', False).value:
+            self.service_clients['finish_maze'] = self.create_client(Trigger, '/me332/finish_maze')
         self.navigation_cancel = self.create_client(Trigger, '/me332/cancel_navigation')
         self.navigation_status = ''
         self.navigation_sequence = 0
@@ -137,13 +140,21 @@ class Mission(Node):
             if self.navigation_status == 'failed':
                 self.publish_status('failed', 'Navigator reported failure')
             elif self.navigation_status == 'succeeded':
-                self.call('pick', 'picking', 'arm_timeout')
+                if self.finishing:
+                    self.publish_status('succeeded', 'Lift, placement and maze goal confirmed')
+                else:
+                    self.call('pick', 'picking', 'arm_timeout')
         elif self.stage == 'picking':
             if self.pending.done() and self.finish_call():
                 self.call('place', 'placing', 'arm_timeout')
         elif self.stage == 'placing':
             if self.pending.done() and self.finish_call():
-                self.publish_status('succeeded', 'Arrival, lift and ground placement confirmed')
+                if 'finish_maze' in self.service_clients:
+                    self.finishing = True
+                    self.navigation_at_request = self.navigation_sequence
+                    self.call('finish_maze', 'requesting_navigation', 'navigation_timeout')
+                else:
+                    self.publish_status('succeeded', 'Arrival, lift and ground placement confirmed')
 
     def probe_simulator(self, now):
         if not all(client.service_is_ready() for client in self.service_clients.values()):

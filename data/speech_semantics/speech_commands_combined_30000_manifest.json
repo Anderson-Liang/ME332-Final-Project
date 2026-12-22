@@ -1,0 +1,361 @@
+{
+  "status": "待审核",
+  "scene": {
+    "name": "me332_combined",
+    "path": "src/me332_nav/worlds/自制楼梯迷宫混合地图.sdf",
+    "sha256": "f5b9d2c8e8717162fef48f6c355e39780855ec5d5dc0f3d7b255276dc9c2bd05",
+    "initial_position_m": [
+      0.8,
+      0.8
+    ],
+    "initial_yaw_rad": 0,
+    "stairs_side_at_start": "left",
+    "maze_side_at_start": "right",
+    "stairs_up": 3,
+    "stairs_down": 3,
+    "maze_entrances": 1,
+    "cube_side_m": 0.05,
+    "maze_cube_cells_in_original_grid": {
+      "red": [
+        1,
+        3
+      ],
+      "green": [
+        2,
+        1
+      ],
+      "blue": [
+        3,
+        3
+      ]
+    },
+    "targets": {
+      "start/red": {
+        "model": "me332_red_cube",
+        "position_m": [
+          1.25,
+          1.43,
+          0.025
+        ]
+      },
+      "start/green": {
+        "model": "me332_green_cube",
+        "position_m": [
+          1.29,
+          1.58,
+          0.025
+        ]
+      },
+      "start/blue": {
+        "model": "me332_blue_cube",
+        "position_m": [
+          1.29,
+          1.28,
+          0.025
+        ]
+      },
+      "far/red": {
+        "model": "me332_far_red_cube",
+        "position_m": [
+          6.45,
+          1.29,
+          0.025
+        ]
+      },
+      "far/green": {
+        "model": "me332_far_green_cube",
+        "position_m": [
+          6.45,
+          1.58,
+          0.025
+        ]
+      },
+      "far/blue": {
+        "model": "me332_far_blue_cube",
+        "position_m": [
+          6.45,
+          1.87,
+          0.025
+        ]
+      },
+      "maze/red": {
+        "model": "me332_maze_red_cube",
+        "position_m": [
+          3.55,
+          -3.1,
+          0.025
+        ]
+      },
+      "maze/green": {
+        "model": "me332_maze_green_cube",
+        "position_m": [
+          1.7,
+          -3.57,
+          0.025
+        ]
+      },
+      "maze/blue": {
+        "model": "me332_maze_blue_cube",
+        "position_m": [
+          3.7,
+          -4.95,
+          0.025
+        ]
+      }
+    }
+  },
+  "label_format": {
+    "fields": [
+      "intent",
+      "target",
+      "actions",
+      "issue"
+    ],
+    "intent_values": {
+      "navigate": "仅导航",
+      "transport": "抓取搬运",
+      "clarify": "需澄清",
+      "reject": "拒绝"
+    },
+    "target": {
+      "colors": {
+        "red": "红色",
+        "green": "绿色",
+        "blue": "蓝色"
+      },
+      "sources": {
+        "start": "起点区域",
+        "far": "台阶远端",
+        "maze": "迷宫内"
+      },
+      "used_for": "transport"
+    },
+    "location_values": {
+      "start": "起点",
+      "stairs_near": "台阶近端",
+      "stairs_far": "台阶远端落地区",
+      "maze_entry": "迷宫入口",
+      "maze_red": "迷宫内红块附近",
+      "maze_green": "迷宫内绿块附近",
+      "maze_blue": "迷宫内蓝块附近"
+    },
+    "route_values": {
+      "flat": "沿平地",
+      "stairs": "跨越台阶",
+      "bypass": "走平地通道",
+      "maze": "沿迷宫通道"
+    },
+    "bidirectional_route_edges": {
+      "flat": [
+        [
+          "start",
+          "stairs_near"
+        ],
+        [
+          "start",
+          "maze_entry"
+        ]
+      ],
+      "stairs": [
+        [
+          "stairs_near",
+          "stairs_far"
+        ]
+      ],
+      "bypass": [
+        [
+          "start",
+          "stairs_far"
+        ]
+      ],
+      "maze": [
+        [
+          "maze_entry",
+          "maze_red"
+        ],
+        [
+          "maze_entry",
+          "maze_green"
+        ],
+        [
+          "maze_entry",
+          "maze_blue"
+        ],
+        [
+          "maze_red",
+          "maze_green"
+        ],
+        [
+          "maze_red",
+          "maze_blue"
+        ],
+        [
+          "maze_green",
+          "maze_blue"
+        ]
+      ]
+    },
+    "clarify_and_reject_issue_values": {
+      "clarify": {
+        "source": "需要确认取块区域",
+        "color": "需要确认目标颜色",
+        "destination": "需要确认目的地",
+        "route": "需要确认路线"
+      },
+      "reject": {
+        "unsupported_object": "目标不存在或形状不符",
+        "unsupported_location": "地点或通路不存在",
+        "invalid_order": "动作流程或移动方式不可行",
+        "contradiction": "要求互相冲突",
+        "unsupported_task": "没有适用的场景指令"
+      }
+    },
+    "rules": [
+      "每句从同一个 Gazebo 起点、空夹爪和方块初始布局独立开始。",
+      "使用场景内可区分的目标区域和颜色，同色方块的位置未确定时询问取块区域。",
+      "动作列表为标注的语义顺序。行进拆成场景区域之间的路段。",
+      "抓取后未要求放下时继续保持夹持，放置标签指对应区域的地面。",
+      "迷宫只有一个进出口，右侧迷宫和左侧台阶可通过起点区域衔接。",
+      "语料用于语义审核和模型训练准备。动作标签未声明在 Gazebo 中通过执行验收。"
+    ]
+  },
+  "counts": {
+    "transport": 10000,
+    "navigate": 10000,
+    "clarify": 5000,
+    "reject": 5000
+  },
+  "target_counts": {
+    "start/blue": 1111,
+    "far/green": 1111,
+    "far/red": 1111,
+    "start/green": 1111,
+    "maze/red": 1111,
+    "far/blue": 1111,
+    "maze/blue": 1111,
+    "start/red": 1112,
+    "maze/green": 1111
+  },
+  "transport_end_state": {
+    "hold": 5259,
+    "place": 4741
+  },
+  "route_row_counts": {
+    "flat": 17611,
+    "stairs": 9081,
+    "bypass": 8996,
+    "maze": 9743
+  },
+  "final_location_counts": {
+    "maze_entry": 4618,
+    "start": 6166,
+    "maze_blue": 1399,
+    "stairs_far": 3551,
+    "maze_red": 1378,
+    "stairs_near": 1480,
+    "maze_green": 1408
+  },
+  "categories": {
+    "transport": {
+      "起点·跨阶绕回再送迷宫口": 301,
+      "台阶远端·经楼梯取块绕回送迷宫口": 215,
+      "台阶远端·走绕行道取块沿旁路回起点": 230,
+      "起点·绕行去跨阶回": 283,
+      "迷宫·取块后跨阶绕回起点": 329,
+      "起点·绕行往返": 292,
+      "台阶远端·走绕行道取块绕回送进迷宫": 233,
+      "起点·绕行到台阶远端": 288,
+      "迷宫·取块后回到起点": 318,
+      "台阶远端·走绕行道取块绕回送迷宫口": 227,
+      "迷宫·取块后带出门口": 326,
+      "台阶远端·经楼梯取块跨回送进迷宫": 218,
+      "起点·送进迷宫": 283,
+      "起点·绕行跨回再送迷宫口": 296,
+      "起点·跨阶到台阶远端": 297,
+      "迷宫·带块跨阶绕回迷宫门口": 312,
+      "台阶远端·经楼梯取块经楼梯回起点": 221,
+      "起点·楼梯往返": 287,
+      "迷宫·在内部移动到另一方块处": 316,
+      "起点·跨阶去绕行回": 289,
+      "台阶远端·经楼梯取块带回近侧阶脚": 116,
+      "台阶远端·走绕行道取块跨回送进迷宫": 222,
+      "台阶远端·走绕行道取块跨回送迷宫口": 220,
+      "台阶远端·经楼梯取块沿旁路回起点": 222,
+      "起点·送到迷宫门口": 286,
+      "迷宫·取块后走旁路到台阶远端": 316,
+      "台阶远端·经楼梯取块绕回送进迷宫": 222,
+      "迷宫·取块后穿楼梯到台阶远端": 311,
+      "迷宫·取块后原位处理": 315,
+      "台阶远端·经楼梯取块跨回送迷宫口": 216,
+      "起点·原地取块": 289,
+      "台阶远端·走绕行道取块经楼梯回起点": 213,
+      "迷宫·取块后带到近侧阶脚": 158,
+      "台阶远端·经楼梯取块原地处理": 220,
+      "迷宫·带块绕行跨回迷宫门口": 311,
+      "台阶远端·走绕行道取块原地处理": 223,
+      "迷宫·取块后绕行跨回起点": 321,
+      "起点·带到近侧阶脚": 143,
+      "台阶远端·走绕行道取块带回近侧阶脚": 115
+    },
+    "navigate": {
+      "迷宫两点回起点": 480,
+      "迷宫三点": 480,
+      "接近台阶": 480,
+      "迷宫三点后出门": 480,
+      "平地绕行": 480,
+      "迷宫接台阶": 468,
+      "平地往返": 472,
+      "迷宫接平地旁路": 468,
+      "阶前转入口": 468,
+      "台阶接迷宫": 468,
+      "台阶往返": 480,
+      "跨越台阶": 480,
+      "迷宫单点回起点": 480,
+      "入口转阶前": 468,
+      "迷宫单点折返": 480,
+      "迷宫单点": 480,
+      "接近迷宫": 480,
+      "旁路接台阶和迷宫": 468,
+      "绕去翻阶返回": 480,
+      "上阶绕回": 480,
+      "迷宫两点": 480
+    },
+    "clarify": {
+      "取块区域待确认": 1250,
+      "方块颜色待确认": 1250,
+      "放置目的地待确认": 1250,
+      "通行路线待确认": 1250
+    },
+    "reject": {
+      "请求场景外物体": 1000,
+      "要求不存在的地点或通道": 1000,
+      "先后次序或动作不可执行": 1000,
+      "同时成立的要求互相冲突": 1000,
+      "非执行指令或任务超出范围": 1000
+    }
+  },
+  "families_by_intent": {
+    "transport": 1628,
+    "navigate": 252,
+    "clarify": 128,
+    "reject": 140
+  },
+  "max_rows_per_family_by_intent": {
+    "transport": 9,
+    "navigate": 40,
+    "clarify": 40,
+    "reject": 36
+  },
+  "checks": {
+    "rows": 30000,
+    "normalized_unique_texts": 30000,
+    "prior_normalized_forms_checked": 10061,
+    "overlap_with_known_old_texts": 0,
+    "world_graph_label_validation": true
+  },
+  "data_file": {
+    "path": "speech_commands_combined_30000_review.tsv",
+    "sha256": "7fa88e8a4bc1284e76fd695b2bf441b15389c2a1ff1ecccf04165e522d50a171",
+    "bytes": 22945369
+  }
+}

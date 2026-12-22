@@ -26,6 +26,8 @@
 #include <gz/transport/Node.hh>
 #include <sdf/Element.hh>
 
+#include "grasp_policy.hpp"
+
 namespace me332
 {
 using gz::sim::Entity;
@@ -97,7 +99,7 @@ public:
         continue;
       }
       const auto link = CubeLink(ecm, name);
-      if (link != kNullEntity && BetweenPads(ecm, link)) {
+      if (link != kNullEntity && BetweenPads(ecm, link, name)) {
         // Create the same physics constraint used by Harmonic DetachableJoint.
         // The existing relative pose is retained by the physics system.
         joint = ecm.CreateEntity();
@@ -135,7 +137,7 @@ public:
   }
 
 private:
-  static const std::array<const char *, 3> CubeNames;
+  static const std::array<const char *, 15> CubeNames;
 
   static Entity PadCollision(
     const gz::sim::Model &model, const EntityComponentManager &ecm, const std::string &name)
@@ -157,7 +159,9 @@ private:
     if (entity == kNullEntity) {
       return kNullEntity;
     }
-    return gz::sim::Model(entity).LinkByName(ecm, "cube_link");
+    const auto model = gz::sim::Model(entity);
+    const auto cube = model.LinkByName(ecm, "cube_link");
+    return cube != kNullEntity ? cube : model.LinkByName(ecm, "link");
   }
 
   static bool Touching(const EntityComponentManager &ecm, const Entity pad, const Entity cubeLink)
@@ -177,14 +181,16 @@ private:
     return false;
   }
 
-  bool BetweenPads(const EntityComponentManager &ecm, const Entity link) const
+  bool BetweenPads(const EntityComponentManager &ecm, const Entity link,
+                   const std::string &name) const
   {
     const auto tool = gz::sim::worldPose(palm, ecm);
     const auto point = tool.Rot().RotateVectorReverse(
       gz::sim::worldPose(link, ecm).Pos() - tool.Pos());
-    return point.X() > 0.072 && point.X() < 0.124 &&
-           std::abs(point.Y()) < 0.024 && std::abs(point.Z()) < 0.034 &&
-           Touching(ecm, leftPad, link) && Touching(ecm, rightPad, link);
+    return canAttach(name, point.X(), point.Y(), point.Z(),
+                     gz::sim::worldPose(link, ecm).Pos().Z(),
+                     tool.Rot().RotateVector(gz::math::Vector3d::UnitX).Z(),
+                     Touching(ecm, leftPad, link), Touching(ecm, rightPad, link));
   }
 
   static void AddPose(std::ostream &out, const std::string &name, const gz::math::Pose3d &pose)
@@ -216,8 +222,12 @@ private:
   bool configured{false};
 };
 
-const std::array<const char *, 3> GraspSystem::CubeNames{
-  "me332_red_cube", "me332_green_cube", "me332_blue_cube"};
+const std::array<const char *, 15> GraspSystem::CubeNames{
+  "me332_red_cube", "me332_green_cube", "me332_blue_cube",
+  "start_red_ball", "start_green_ball", "start_blue_ball",
+  "target_red_ball", "target_green_cyl", "target_blue_cube",
+  "me332_red_cube_east", "me332_green_cube_east", "me332_blue_cube_east",
+  "me332_red_cube_west", "me332_green_cube_west", "me332_blue_cube_west"};
 }
 
 GZ_ADD_PLUGIN(me332::GraspSystem, gz::sim::System,

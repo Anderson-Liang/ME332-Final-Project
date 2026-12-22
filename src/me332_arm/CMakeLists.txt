@@ -24,6 +24,14 @@ if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(kinematics test/test_kinematics.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
+  ament_add_pytest_test(target_configuration test/test_target_configuration.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
+  ament_add_pytest_test(grasp_target_names test/test_grasp_target_names.py)
+  ament_add_pytest_test(cargo_deposit test/test_cargo_deposit.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
+  ament_add_pytest_test(cylinder_grasp test/test_cylinder_grasp.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
+  ament_add_pytest_test(grasp_policy test/test_grasp_policy.py)
 endif()
 
 ament_package()

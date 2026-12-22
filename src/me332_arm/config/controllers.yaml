@@ -30,6 +30,9 @@ gripper_controller:
     constraints:
       goal_time: 1.5
       stopped_velocity_tolerance: 0.06
-      # The cube may stop the jaws before their commanded closed position.
-      gripper_left_joint: {goal: 0.023}
-      gripper_right_joint: {goal: 0.023}
+      # A grasped object can stop both jaws a few millimetres before the
+      # commanded closed position.  Keep this tolerance above the measured
+      # contact stop (about 24 mm) so the trajectory reports success and the
+      # bilateral-contact plugin remains the grasp acceptance check.
+      gripper_left_joint: {goal: 0.030}
+      gripper_right_joint: {goal: 0.030}

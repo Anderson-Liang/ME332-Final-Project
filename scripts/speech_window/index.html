@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>语音指令预览</title>
+  <script src="/app.js" defer></script>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+      color: #182724;
+      background: #edf2ef;
+      font-synthesis: none;
+      --line: #d0ded7;
+      --muted: #54665f;
+      --accent: #164f42;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 55rem; margin: 0 auto; padding: clamp(1.25rem, 6vw, 4rem) 1.2rem; }
+    h1 { font-size: clamp(1.75rem, 7vw, 2.8rem); letter-spacing: -.045em; margin: 0; }
+    header > p { margin: .45rem 0 1.6rem; color: var(--muted); line-height: 1.55; }
+    .console {
+      border: 1px solid var(--line);
+      border-radius: 1rem;
+      background: #fff;
+      box-shadow: 0 1rem 3rem #183a2710;
+      overflow: hidden;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: .75rem 1rem;
+      align-items: end;
+      padding: clamp(1rem, 4vw, 1.6rem);
+    }
+    .buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
+    button {
+      min-height: 2.75rem;
+      border: 1px solid #b7cbc1;
+      border-radius: .55rem;
+      padding: .55rem .85rem;
+      font: inherit;
+      font-weight: 650;
+      background: #fff;
+      color: var(--accent);
+      cursor: pointer;
+    }
+    button:not(:disabled):hover { background: #edf5f0; }
+    button.primary { color: #fff; background: var(--accent); border-color: var(--accent); }
+    button.primary:not(:disabled):hover { color: #fff; background: #0d4033; }
+    button.stop:not(:disabled) { color: #9a2b25; border-color: #dbb4ae; }
+    button.stop:not(:disabled):hover { background: #fdf1ef; }
+    button:disabled { opacity: .48; cursor: default; }
+    button:focus-visible, #transcript:focus-visible {
+      outline: 2px solid #1b7962;
+      outline-offset: 2px;
+    }
+    .state {
+      display: flex;
+      flex-wrap: wrap;
+      gap: .3rem .65rem;
+      align-items: center;
+      min-height: 2.9rem;
+      border-block: 1px solid var(--line);
+      padding: .6rem clamp(1rem, 4vw, 1.6rem);
+      background: #f4f8f5;
+      font-size: .875rem;
+      line-height: 1.45;
+    }
+    #status { display: inline-flex; align-items: center; gap: .45rem; font-weight: 700; }
+    #status::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: #71887b; }
+    #status[data-state="active"] { color: #18634e; }
+    #status[data-state="active"]::before { background: #26866a; }
+    #status[data-state="error"] { color: #9a2b25; }
+    #status[data-state="error"]::before { background: #b23029; }
+    #status-detail { color: var(--muted); }
+    .draft, .output { padding: clamp(1rem, 4vw, 1.6rem); }
+    .draft { border-bottom: 1px solid var(--line); }
+    .output-heading { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: .6rem; margin-bottom: .85rem; }
+    h2 { font-size: 1rem; margin: 0; }
+    .output-heading button { min-height: 2.35rem; font-size: .82rem; padding: .4rem .65rem; }
+    #draft-text {
+      margin: 0;
+      padding: .7rem .85rem;
+      border: 1px solid var(--line);
+      border-radius: .55rem;
+      background: #f4f8f5;
+      line-height: 1.6;
+      overflow-wrap: anywhere;
+    }
+    #draft-text[data-empty="true"] { color: var(--muted); }
+    .source-segments {
+      margin: .4rem 0 0;
+      padding-left: 1.5rem;
+      color: var(--muted);
+      font-size: .875rem;
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+    }
+    #draft-segments { max-height: 5.5rem; overflow: auto; }
+    .utterance details { margin-bottom: .5rem; font-size: .875rem; color: var(--muted); }
+    #transcript {
+      height: clamp(15rem, 44vh, 28rem);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: .9rem 1.1rem;
+      border: 1px solid var(--line);
+      border-radius: .55rem;
+      background: #fbfdfb;
+      font-size: clamp(1rem, 3vw, 1.2rem);
+      line-height: 1.75;
+      overflow-wrap: anywhere;
+    }
+    #placeholder { color: var(--muted); font-size: .95rem; margin: 0; }
+    #final-text { display: grid; gap: .75rem; }
+    .utterance {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: .55rem;
+      padding: .7rem .85rem .8rem;
+    }
+    .utterance-text { margin: 0 0 .45rem; font-weight: 600; white-space: pre-wrap; }
+    .semantic-result { color: var(--muted); font-size: .875rem; line-height: 1.5; }
+    .semantic-result[data-state="error"] { color: #9a2b25; }
+    .semantic-details {
+      display: grid;
+      grid-template-columns: 1fr 1.55fr 1fr;
+      gap: .45rem 1rem;
+      margin: 0;
+      border-top: 1px solid var(--line);
+      padding-top: .55rem;
+    }
+    .semantic-details dt { font-weight: 650; }
+    .semantic-details dd { margin: .15rem 0 0; color: #182724; }
+    .semantic-details ol { padding-left: 1.2em; margin: 0; }
+    @media (max-width: 28rem) {
+      .semantic-details { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>语音指令预览</h1>
+      <p>SenseVoiceSmall INT8 把每段转写追加到草稿。说完后点击「确认并解析」，由本地语义模型（默认 Qwen3.5-4B）解析整条指令。</p>
+    </header>
+    <section class="console" aria-label="转写工作区">
+      <div class="controls">
+        <div class="buttons">
+          <button id="start" class="primary" type="button">开始录音</button>
+          <button id="stop" class="stop" type="button" disabled>停止</button>
+          <button id="sample" type="button">试转写示例</button>
+        </div>
+      </div>
+      <div class="state" role="status">
+        <span id="status" data-state="idle">准备就绪</span>
+        <span id="status-detail"></span>
+      </div>
+      <section class="draft" aria-labelledby="draft-label">
+        <div class="output-heading">
+          <h2 id="draft-label">指令草稿</h2>
+          <div class="buttons">
+            <button id="clear-draft" type="button" disabled>清空草稿</button>
+            <button id="confirm" class="primary" type="button" disabled>确认并解析</button>
+          </div>
+        </div>
+        <p id="draft-text" data-empty="true" role="status">说话后，转写会追加到这里。</p>
+        <ol id="draft-segments" class="source-segments" aria-label="原始转写片段" hidden></ol>
+      </section>
+      <div class="output">
+        <div class="output-heading">
+          <h2 id="transcript-label">已确认指令</h2>
+          <div class="buttons">
+            <button id="copy" type="button" disabled>复制转写</button>
+            <button id="clear" type="button" disabled>清空全部</button>
+          </div>
+        </div>
+        <div id="transcript" tabindex="0" role="region" aria-labelledby="transcript-label">
+          <p id="placeholder">确认后的指令和解析结果会出现在这里。</p>
+          <div id="final-text" role="log" aria-atomic="false"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

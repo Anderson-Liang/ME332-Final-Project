@@ -12,6 +12,38 @@ from me332_go2.stairs import (
 
 
 class StairGaitTest(unittest.TestCase):
+    def test_lip_detection_uses_crossed_terrain_despite_measured_toe_compression(self):
+        terrain = Terrain((4.81, 5.53), (.10, 0.))
+        measured = Point(5.071, .94, .12037)
+        self.assertIsNone(terrain.descending_lip(measured, Point(5.208, .94, .120)))
+        self.assertEqual(terrain.descending_lip(measured, Point(5.64, .94, .020)), 5.53)
+        self.assertIsNone(terrain.descending_lip(Point(5.71, .94, .02037), Point(5.84, .94, .020)))
+
+    def test_last_front_transfer_finds_supported_pose_between_nominal_and_short_shift(self):
+        # Simultaneous trunk, toes and loads from the final FL stop in combined-3.
+        terrain = Terrain((1.80, 2.52, 3.24, 4.09, 4.81, 5.53), (.10, .20, .30, .20, .10, 0.))
+        crawl = Crawl(terrain, lane_y=.8, late_lateral_feedback=False)
+        crawl.anchors = [Point(5.634, .684, .020), Point(5.395, .942, .120),
+                         Point(5.093, .659, .120), Point(5.318, .940, .120)]
+        crawl.leg = 1
+        crawl.order_index = crawl.order.index(1)
+        body = crawl.body = Point(5.391119, .749022, .344243)
+        feet = (Point(5.686723, .637174, .019999), Point(5.435404, .927314, .119999),
+                Point(5.137426, .635371, .119999), Point(5.318485, .939354, .119999))
+        orientation = Quaternion(-.003684, .007362, -.012104, .999893)
+        loads = (42.81, 42.43, 49.25, 20.76)
+        crawl.update(0., body, feet, True, loads, orientation)
+        for tick in range(1, 80):
+            # The ground-truth response of the trunk is covered by the Gazebo trial.
+            crawl.update(tick * .025, crawl.body, feet, True, loads, orientation)
+            if crawl.status == "swing:FL":
+                break
+        self.assertEqual(crawl.status, "swing:FL")
+        support = [feet[0], feet[2], feet[3]]
+        self.assertTrue(crawl.prep_support_clear(crawl.shift_to + Point(.025, 0., 0.), support))
+        self.assertTrue(clears_descending_lip(1, crawl.shift_to - Point(.025, 0., .008),
+                                              crawl.target, 5.53, .10, orientation))
+
     def test_trial25_guards_trailing_rear_before_edge_and_refuses_cross_riser_probe(self):
         terrain = Terrain((3.24, 4.09, 4.81, 5.53), (.30, .20, .10, 0.0))
         anchors = (Point(4.909, .660, .120), Point(5.070, .940, .120),
@@ -309,6 +341,28 @@ class StairGaitTest(unittest.TestCase):
                         break
                 self.assertEqual(crawl.status, "swing:FL")
 
+    def test_grounded_release_refreshes_drifted_same_tread_contacts(self):
+        terrain = Terrain((3.24, 4.09, 4.81, 5.53), (.30, .20, .10, 0.0))
+        crawl = Crawl(terrain, lane_y=.8, late_lateral_feedback=False)
+        crawl.anchors = [Point(5.071, .661, .120), Point(5.068, .940, .120),
+                         Point(4.661, .664, .220), Point(4.985, .942, .120)]
+        body = Point(4.965077, .785020, .433698)
+        orientation = Quaternion(.021940, -.016301, -.111910, .993342)
+        feet = (Point(5.080469, .656984, .120), Point(5.110847, 1.014035, .120),
+                Point(4.717978, .716735, .220), Point(4.984819, .954212, .120))
+        loads = (51.1, 48.4, 41.1, 23.6)
+        crawl.phase, crawl.leg = "shift", 1
+        crawl.target = Point(5.258, .942, .120)
+        crawl.shift_to = Point(4.968, .784, .440)
+        crawl.transfer_duration, crawl.shift_progress = .93, .70
+        self.assertIsNone(crawl.loaded_support(feet, loads, include_moving=True))
+        for now in (1.30, 1.40):
+            crawl.consider_grounded_release(now, body, feet, orientation, loads, 0., Point(0., 0., 0.))
+        self.assertIsNotNone(crawl.grounded_release)
+        self.assertEqual(crawl.anchors, list(feet))
+        self.assertEqual(crawl.shift_to, body + Point(0., 0., .012))
+        self.assertTrue(clears_descending_lip(3, crawl.shift_to, feet[3], 4.81, .20, orientation))
+
     def test_trial34_and_red16_plan_more_lip_room_on_first_elevated_tread(self):
         terrain = Terrain((1.80, 2.52, 3.24, 4.09, 4.81, 5.53), (.10, .20, .30, .20, .10, 0.0))
         for name, anchors, body, orientation, feet, edge_foot in (
@@ -410,6 +464,60 @@ class StairGaitTest(unittest.TestCase):
             crawl.update(now, stable_body, lower, True, loads, attitude)
         self.assertIsNotNone(crawl.last_touchdown)
         self.assertEqual(crawl.last_touchdown.goal, goal)
+
+    def test_last_front_recovers_support_before_completing_the_shift(self):
+        terrain = Terrain((4.81, 5.53), (.10, 0.0))
+        # Measured final-drop stance from the continuous run, with RL still
+        # planted on its tread but 93 mm ahead of its last touchdown anchor.
+        feet = (Point(5.674819, .626107, .019998), Point(5.473299, .932999, .119422),
+                Point(5.189545, .679027, .119968), Point(5.392581, .942987, .119820))
+        body = Point(5.514564, .768352, .345558)
+        attitude = Quaternion(-.011531, .008670, -.043270, .998959)
+        crawl = Crawl(terrain, lane_y=.8, late_lateral_feedback=False)
+        crawl.anchors = [Point(5.636, .660, .020), Point(5.394, .939, .120),
+                         Point(5.121, .658, .120), Point(5.300, .942, .120)]
+        crawl.phase, crawl.leg = "shift", 1
+        crawl.late_transfer = crawl.descent_transfer = crawl.front_drop_verified = True
+        crawl.front_drop_lip = 5.53
+        crawl.shift_from = Point(5.387, .803, .346)
+        crawl.shift_to = crawl.body = Point(5.441, .774, .352)
+        crawl.transfer_duration, crawl.shift_progress = .89, .50
+        crawl.target, crawl.from_foot = Point(5.610, .942, .020), feet[1]
+        self.assertEqual(crawl.status, "shift:FL")
+        for tick in range(1, 48):
+            angles = crawl.update(tick * .025, body, feet, True, (99., 16., 0.92, 34.), attitude)
+            self.assertEqual(crawl.status, "shift:FL")
+        self.assertGreater(crawl.support_preload[2], 0.)
+        self.assertEqual(crawl.shift_progress, .50)
+        probing_foot = body + attitude.rotate(feet_from_joints(angles)[2])
+        self.assertAlmostEqual(probing_foot.x, feet[2].x)
+        self.assertAlmostEqual(probing_foot.y, feet[2].y)
+        self.assertAlmostEqual(probing_foot.z, crawl.anchors[2].z - crawl.support_preload[2])
+
+        loads = (54., 52., 42., 24.)
+        for tick in range(48, 85):
+            crawl.update(tick * .025, body, feet, True, loads, attitude)
+            self.assertEqual(crawl.status, "shift:FL")
+            if crawl.front_correction is not None:
+                break
+        self.assertIsNotNone(crawl.front_correction)
+        goal = crawl.shift_to
+        for tick in range(tick + 1, tick + 35):
+            crawl.update(tick * .025, goal, feet, True, loads, attitude)
+            if crawl.support_since is not None:
+                break
+        self.assertIsNotNone(crawl.support_since)
+        for tick in range(tick + 1, tick + 7):
+            crawl.update(tick * .025, body, feet, True, loads, attitude,
+                         measured_velocity=Point(.060, 0., 0.))
+            self.assertEqual(crawl.status, "shift:FL")
+        crawl.update((tick + 1) * .025, goal, feet, True, loads, attitude)
+        self.assertEqual(crawl.status, "shift:FL")
+        for tick in range(tick + 2, tick + 12):
+            crawl.update(tick * .025, goal, feet, True, loads, attitude)
+            if crawl.status == "swing:FL":
+                break
+        self.assertEqual(crawl.status, "swing:FL")
 
     def test_red18_last_front_can_begin_in_four_foot_hull_outside_swing_triangle(self):
         terrain = Terrain((1.80, 2.52, 3.24, 4.09, 4.81, 5.53), (.10, .20, .30, .20, .10, 0.0))
@@ -646,6 +754,107 @@ class StairGaitTest(unittest.TestCase):
                         break
                 self.assertEqual(crawl.status, "swing:RL")
                 self.assertEqual(crawl.target, Point(5.000, .942, .120))
+
+    def test_second_drop_rear_retargets_a_stalled_supported_pose(self):
+        terrain = Terrain((4.09, 4.81, 5.53), (.20, .10, 0.0))
+        crawl = Crawl(terrain, lane_y=.8, late_lateral_feedback=False)
+        crawl.anchors = [Point(5.260, .661, .120), Point(5.084, .938, .120),
+                         Point(4.654, .670, .220), Point(4.755, .942, .220)]
+        feet = (Point(5.259561, .661948, .120), Point(5.090395, .965165, .120),
+                Point(4.651993, .706296, .220), Point(4.762796, .971647, .220))
+        body = Point(5.015102, .763686, .417793)
+        attitude = Quaternion(.006370, .008170, -.020412, .999738)
+        loads = (67.1, 31.9, 39.1, 17.5)
+        target = Point(4.985, .942, .120)
+        crawl.phase, crawl.leg = "shift", 3
+        crawl.late_transfer = crawl.descent_transfer = True
+        crawl.hind_drop_lip = 4.81
+        crawl.target, crawl.from_foot = target, feet[3]
+        crawl.shift_from = crawl.shift_to = crawl.body = Point(5.014, .747, .427)
+        crawl.transfer_duration, crawl.shift_progress = .92, .92
+        crawl.update(1.20, body, feet, True, loads, attitude)
+        self.assertEqual(crawl.status, "shift:RL")
+        self.assertGreater(crawl.target.x, target.x + .020)
+        self.assertLessEqual(crawl.target.x, target.x + .045)
+        self.assertTrue(crawl.hind_goal_and_probe_clear(body, crawl.target, attitude))
+        self.assertTrue(crawl.hind_swing_clear(body, feet[3], crawl.target, attitude, reserve=.003))
+        settled = (*feet[:3], feet[3] + Point(.001, .001, 0.))
+        for tick in range(49, 60):
+            crawl.update(tick * .025, body, settled, True, loads, attitude)
+            if crawl.status == "swing:RL":
+                break
+        self.assertEqual(crawl.status, "swing:RL")
+        self.assertEqual(crawl.from_foot, settled[3])
+
+    def test_floor_rear_transfer_holds_the_swing_foot_back_from_the_lip(self):
+        terrain = Terrain((4.81, 5.53), (.10, 0.0))
+        crawl = Crawl(terrain, lane_y=.8, late_lateral_feedback=False)
+        crawl.anchors = [Point(5.981, .661, .020), Point(5.765, .938, .020),
+                         Point(5.469, .661, .120), Point(5.475, .943, .120)]
+        feet = (Point(5.994154, .606333, .019984), Point(5.821122, .906805, .019884),
+                Point(5.478136, .656750, .119992), Point(5.522063, .935124, .119908))
+        body = Point(5.749447, .713180, .326108)
+        attitude = Quaternion(.028439, -.017711, -.045418, .998406)
+        loads = (81.1, 26.6, 24.4, 38.3)
+        crawl.phase, crawl.leg = "shift", 3
+        crawl.late_transfer = crawl.descent_transfer = True
+        crawl.hind_drop_lip = 5.53
+        crawl.target, crawl.from_foot = Point(5.705, .942, .020), feet[3]
+        crawl.shift_from = Point(5.655, .790, .317)
+        crawl.shift_to = crawl.body = Point(5.740, .758, .339)
+        crawl.transfer_duration, crawl.shift_progress = .85, .74
+        self.assertIsNone(crawl.loaded_support(feet, loads, include_moving=True))
+        crawl.update(1.50, body, feet, True, loads, attitude)
+        angles = crawl.update(1.525, body, feet, True, loads, attitude)
+        commanded = body + attitude.rotate(feet_from_joints(angles)[3])
+        self.assertLessEqual(commanded.x, 5.495)
+        self.assertGreaterEqual(commanded.z, .119)
+        self.assertEqual(crawl.status, "shift:RL")
+        self.assertEqual(crawl.shift_progress, .74)
+
+    def test_floor_rear_replans_after_measured_clearance_changes(self):
+        terrain = Terrain((4.81, 5.53), (.10, 0.0))
+        crawl = Crawl(terrain, lane_y=.8, late_lateral_feedback=False)
+        crawl.anchors = [Point(5.794, .658, .020), Point(5.774, .942, .020),
+                         Point(5.450, .658, .120), Point(5.457, .942, .120)]
+        feet = (Point(5.806637, .658629, .019552), Point(5.789480, .957749, .020),
+                Point(5.460373, .675470, .120071), Point(5.478676, .941051, .119962))
+        body = Point(5.731491, .731137, .313602)
+        attitude = Quaternion(.007964, .004179, .007295, .999933)
+        loads = (51.555, 40.497, 95.253, 40.608)
+        target = Point(5.705, .917, .020)
+        crawl.phase, crawl.leg = "shift", 3
+        crawl.late_transfer = crawl.descent_transfer = True
+        crawl.hind_drop_lip = 5.53
+        crawl.target, crawl.from_foot = target, feet[3]
+        crawl.shift_from = crawl.shift_to = crawl.body = Point(5.708, .731, .325)
+        crawl.transfer_duration, crawl.shift_progress = 1.18, 1.18
+        self.assertFalse(crawl.hind_release_clear(body, feet[3], attitude))
+
+        crawl.update(1.50, body - Point(0., 0., .025), feet, True, loads, attitude)
+        self.assertEqual(crawl.target, target)
+        self.assertEqual(crawl.status, "shift:RL")
+        earlier_body = Point(5.720438, .720287, .313963)
+        earlier_attitude = Quaternion(.016439, -.003983, .003398, .999851)
+        earlier_feet = (Point(5.803545, .659231, .019991), Point(5.787763, .943165, .020),
+                        Point(5.458690, .653491, .119997), Point(5.467718, .939104, .119995))
+        crawl.update(1.525, earlier_body, earlier_feet, True, loads, earlier_attitude)
+        self.assertEqual(crawl.status, "shift:RL")
+        self.assertGreater(crawl.target.x, target.x + .020)
+        first_target = crawl.target
+        self.assertFalse(crawl.hind_swing_clear(body, feet[3], first_target, attitude, reserve=.003))
+
+        crawl.update(1.55, body, feet, True, loads, attitude)
+        self.assertEqual(crawl.status, "shift:RL")
+        self.assertGreater(crawl.target.x, first_target.x)
+        self.assertLessEqual(crawl.target.x, target.x + .045)
+        self.assertTrue(crawl.hind_goal_and_probe_clear(body, crawl.target, attitude))
+        self.assertTrue(crawl.hind_swing_clear(body, feet[3], crawl.target, attitude, reserve=.003))
+        for tick in range(63, 76):
+            crawl.update(tick * .025, body, feet, True, loads, attitude)
+            if crawl.status == "swing:RL":
+                break
+        self.assertEqual(crawl.status, "swing:RL")
 
     def test_trial29_shortens_saturated_front_landing_once_and_verifies_new_contact(self):
         terrain = Terrain((3.24, 4.09, 4.81, 5.53), (.30, .20, .10, 0.0))

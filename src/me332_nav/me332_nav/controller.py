@@ -54,12 +54,14 @@ class WaypointFollower:
         dock_tolerance=0.035,
         dock_yaw_tolerance=0.075,
         max_lateral=0.15,
+        maintain_heading=False,
     ):
         self.waypoints = tuple(waypoints)
         self.final_yaw = final_yaw
         self.max_linear = max_linear
         self.max_angular = max_angular
         self.max_lateral = max_lateral
+        self.maintain_heading = maintain_heading
         self.corner_tolerance = corner_tolerance
         self.dock_tolerance = dock_tolerance
         self.dock_yaw_tolerance = dock_yaw_tolerance
@@ -86,13 +88,20 @@ class WaypointFollower:
         forward = cos_yaw * dx + sin_yaw * dy
         lateral = -sin_yaw * dx + cos_yaw * dy
         largest = max(abs(forward), abs(lateral))
-        # At least one body axis must exceed the Guide trot activation threshold.
-        scale = min(limit / largest, max(gain, 0.05 / largest))
-        return Command(
-            max(-self.max_linear, min(self.max_linear, scale * forward)),
-            angular,
-            lateral=max(-self.max_lateral, min(self.max_lateral, scale * lateral)),
-        )
+        # Measured CHAMP near-point requests around .05-.08 m/s can cycle
+        # without net translation. Retain a useful stride until the unchanged
+        # distance tolerance is reached, while preserving each speed limit.
+        scale = min(limit / largest, max(gain, 0.14 / largest))
+        # Applying the two axis limits independently changes direction and can
+        # push the base away from the planned path. Scale both components alike.
+        if abs(forward) > 0.0:
+            scale = min(scale, self.max_linear / abs(forward))
+        if abs(lateral) > 0.0:
+            scale = min(scale, self.max_lateral / abs(lateral))
+        # A rounded division followed by multiplication can exceed a limit by
+        # one floating-point step. Move the common scale inward by one step.
+        scale = math.nextafter(scale, 0.0)
+        return Command(scale * forward, angular, lateral=scale * lateral)
 
     def step(self, pose):
         if self.initial_yaw is None:
@@ -115,7 +124,7 @@ class WaypointFollower:
 
         anchor = (pose.x, pose.y)
         heading = self.initial_yaw
-        if self.index:
+        if self.index and not self.maintain_heading:
             previous = self.waypoints[self.index - 1]
             heading = math.atan2(goal[1] - previous[1], goal[0] - previous[0])
             progress = (

@@ -1,0 +1,110 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+    Property Tree Widget:
+      Expanded: []
+      Splitter Ratio: 0.55
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid (0.5 m)
+      Enabled: false
+      Cell Size: 0.5
+      Plane Cell Count: 60
+      Color: 76; 100; 126
+      Alpha: 0.30
+      Offset: {X: 0, Y: 0, Z: 0.01}
+    - Class: rviz_default_plugins/Map
+      Name: Map
+      Enabled: true
+      Topic:
+        Value: /map
+        Depth: 1
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+      Color Scheme: map
+      Draw Behind: true
+      Alpha: 1
+    - Class: rviz_default_plugins/Map
+      Name: Wall costmap
+      Enabled: true
+      Topic:
+        Value: /maze/costmap
+        Depth: 1
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+      Color Scheme: costmap
+      Draw Behind: false
+      Alpha: 0.55
+    - Class: rviz_default_plugins/Marker
+      Enabled: true
+      Name: Measured rays
+      Topic: {Value: /maze/rays, Depth: 1}
+    - Class: rviz_default_plugins/Path
+      Name: A* route
+      Enabled: true
+      Topic:
+        Value: /plan
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        Depth: 1
+      Line Style: Billboards
+      Line Width: 0.06
+      Color: 255; 132; 0
+      Offset: {X: 0, Y: 0, Z: 0.03}
+    - Class: rviz_default_plugins/RobotModel
+      Name: Go2
+      Enabled: true
+      Description Source: Topic
+      Description Topic:
+        Value: /robot_description
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        Depth: 1
+      Visual Enabled: true
+      Collision Enabled: false
+    - Class: rviz_default_plugins/LaserScan
+      Name: Live lidar
+      Enabled: true
+      Topic:
+        Value: /scan
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+        Depth: 5
+        Filter size: 10
+      Color Transformer: FlatColor
+      Color: 0; 255; 140
+      Position Transformer: XYZ
+      Style: Flat Squares
+      Size (m): 0.052
+      Size (Pixels): 4
+      Decay Time: 0
+      Use Fixed Frame: true
+  Enabled: true
+  Global Options:
+    Background Color: 15; 26; 41
+    Fixed Frame: odom
+    Frame Rate: 20
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Measure
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Target Frame: base_link
+      Scale: 64
+      Angle: 0
+      X: 0
+      Y: 0
+Window Geometry:
+  # Qt dock layout keeps Displays available from the left arrow without covering the map.
+  QMainWindow State: 000000ff00000000fd00000001000000000000015600000341fc0200000001fb000000100044006900730070006c0061007900730000000011000003410000001a00ffffff0000032a0000034100000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
+  Displays:
+    collapsed: true
+  X: 1100
+  Y: 0
+  Width: 810
+  Height: 850
+  Hide Left Dock: true
+  Hide Right Dock: true

@@ -57,6 +57,11 @@ def solve(target, pitch=pi / 2):
     return joints
 
 
+def transport_pose(model):
+    """Share the exact commanded joint target with the stair safety monitor."""
+    return solve((.39, 0., .10)) if model.startswith(('target_', 'start_')) else stow
+
+
 def forward(joints):
     yaw, shoulder, elbow, wrist = joints
     pitch = shoulder + elbow + wrist
@@ -65,10 +70,14 @@ def forward(joints):
     return (mount_x + radius * cos(yaw), radius * sin(yaw), z), pitch
 
 
-def target_from_world(base, point):
-    """Keep the approach as close to world down as the four axes permit."""
+def target_from_world(base, point, *, horizontal=False):
+    """Choose a world-down or world-horizontal tool axis despite body tilt."""
     local = base.inverse_transform(point)
     yaw = atan2(local[1], local[0] - mount_x)
+    if horizontal:
+        radial_z = base.rotate((cos(yaw), sin(yaw), 0.0))[2]
+        up_z = base.rotate((0.0, 0.0, 1.0))[2]
+        return local, atan2(radial_z, up_z)
     down = base.rotate((0.0, 0.0, -1.0), inverse=True)
     pitch = atan2(-down[2], down[0] * cos(yaw) + down[1] * sin(yaw))
     return local, pitch

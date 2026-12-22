@@ -1,0 +1,144 @@
+--- a/champ/include/champ/leg_controller/leg_controller.h
++++ b/champ/include/champ/leg_controller/leg_controller.h
+@@ -31,7 +31,8 @@
+ #include <geometry/geometry.h>
+ #include <quadruped_base/quadruped_base.h>
+ #include <quadruped_base/quadruped_components.h>
+-#include <leg_controller/trajectory_planner.h>
++#include "trajectory_planner.h"
++#include "backward_landing_phase.h"
+ #include <leg_controller/phase_generator.h>
+ 
+ namespace champ
+@@ -90,7 +91,8 @@
+                 return (stance_duration / 2.0f) * target_velocity;
+             }
+ 
+-            void velocityCommand(geometry::Transformation (&foot_positions)[4], champ::Velocities &req_vel, PhaseGenerator::Time time = PhaseGenerator::now())
++            void velocityCommand(geometry::Transformation (&foot_positions)[4], champ::Velocities &req_vel,
++                                 PhaseGenerator::Time time = PhaseGenerator::now(), float backward_landing_softness = 0.0f)
+             {
+                 //limit all velocities to user input
+                 req_vel.linear.x = capVelocities(req_vel.linear.x, -base_->gait_config.max_linear_velocity_x, base_->gait_config.max_linear_velocity_x);
+@@ -126,7 +128,10 @@
+                 for(unsigned int i = 0; i < 4; i++)
+                 {
+                     //get the point in the swing/stride equation as a function of the sawtooth signal's magnitude for each leg
+-                    trajectory_planners_[i]->generate(foot_positions[i], step_lengths[i], trajectory_rotations[i], phase_generator.swing_phase_signal[i], phase_generator.stance_phase_signal[i]);
++                    const float swing = phase_generator.swing_phase_signal[i];
++                    const float vertical_swing = backwardLandingVerticalPhase(swing, backward_landing_softness, req_vel.linear.x, i);
++                    trajectory_planners_[i]->generate(foot_positions[i], step_lengths[i], trajectory_rotations[i],
++                                                      swing, phase_generator.stance_phase_signal[i], vertical_swing);
+                 }
+             }
+ 
+@@ -139,4 +144,4 @@
+     };
+ }
+ 
+-#endif
+\ No newline at end of file
++#endif
+--- a/champ/include/champ/leg_controller/trajectory_planner.h
++++ b/champ/include/champ/leg_controller/trajectory_planner.h
+@@ -99,7 +99,8 @@
+             {
+             }
+ 
+-            void generate(geometry::Transformation &foot_position, float step_length, float rotation, float swing_phase_signal, float stance_phase_signal)
++            void generate(geometry::Transformation &foot_position, float step_length, float rotation,
++                          float swing_phase_signal, float stance_phase_signal, float vertical_swing_phase)
+             {    
+                 updateControlPointsHeight(leg_->gait_config->swing_height);
+ 
+@@ -140,8 +141,11 @@
+                     {
+                         float coeff = factorial_[n] / (factorial_[i] * factorial_[n - i]);
+ 
+-                        x += coeff * pow(swing_phase_signal, i) * pow((1 - swing_phase_signal), (n - i)) * control_points_x_[i];
+-                        y -= coeff * pow(swing_phase_signal, i) * pow((1 - swing_phase_signal), (n - i)) * control_points_y_[i];
++                        const auto basis = coeff * pow(swing_phase_signal, i) * pow(1 - swing_phase_signal, n - i);
++                        const auto vertical_basis = vertical_swing_phase == swing_phase_signal ? basis
++                            : coeff * pow(vertical_swing_phase, i) * pow(1 - vertical_swing_phase, n - i);
++                        x += basis * control_points_x_[i];
++                        y -= vertical_basis * control_points_y_[i];
+                     }
+                     // x = -(step_length / 2) * (1 - (2 * swing_phase_signal));
+                     // y = leg_->gait_config->swing_height * cosf((M_PI * x) / step_length);
+@@ -161,4 +165,4 @@
+     };
+ }
+ 
+-#endif
+\ No newline at end of file
++#endif
+--- /dev/null
++++ b/champ/include/champ/leg_controller/backward_landing_phase.h
+@@ -0,0 +1,17 @@
++#pragma once
++
++namespace champ
++{
++inline float backwardLandingVerticalPhase(float phase, float softness, float forward_velocity, int leg)
++{
++    constexpr float start = 0.65f;
++    // Fl/Rf are indices 0/1. The hind feet produced the largest pitch transients in reverse.
++    if (forward_velocity >= 0.0f || leg < 2 || softness == 0.0f || phase <= start || phase >= 1.0f)
++        return phase;
++
++    // Use more of the remaining swing time for settling near the endpoint.
++    // The map agrees with the original at both ends and has terminal slope 1 - softness.
++    const float progress = (phase - start) / (1.0f - start);
++    return phase + softness * (1.0f - start) * progress * progress * (1.0f - progress);
++}
++}
+--- a/champ_base/include/quadruped_controller.h
++++ b/champ_base/include/quadruped_controller.h
+@@ -67,6 +67,7 @@
+     champ::Pose req_pose_;
+ 
+     champ::GaitConfig gait_config_;
++    float backward_landing_softness_ = 0.0f;
+ 
+     champ::QuadrupedBase base_;
+     champ::BodyController body_controller_;
+@@ -92,4 +93,4 @@
+         QuadrupedController();
+ };
+ 
+-#endif
+\ No newline at end of file
++#endif
+--- a/champ_base/src/quadruped_controller.cpp
++++ b/champ_base/src/quadruped_controller.cpp
+@@ -28,6 +28,8 @@
+ 
+ #include <quadruped_controller.h>
+ #include <rclcpp/create_timer.hpp>
++#include <cmath>
++#include <stdexcept>
+ 
+ champ::PhaseGenerator::Time rosTimeToChampTime(const rclcpp::Time& time)
+ {
+@@ -59,6 +61,11 @@
+     this->get_parameter("gait.stance_duration",        gait_config_.stance_duration);
+     this->get_parameter("gait.nominal_height",         gait_config_.nominal_height);
+     this->get_parameter("gait.knee_orientation",       knee_orientation);
++    double backward_landing_softness;
++    this->get_parameter_or("gait.backward_landing_softness", backward_landing_softness, 0.0);
++    if (!std::isfinite(backward_landing_softness) || backward_landing_softness < 0.0 || backward_landing_softness > 0.9)
++        throw std::invalid_argument("gait.backward_landing_softness must be in [0, 0.9]");
++    backward_landing_softness_ = static_cast<float>(backward_landing_softness);
+     this->get_parameter("publish_foot_contacts",       publish_foot_contacts_);
+     this->get_parameter("publish_joint_states",        publish_joint_states_);
+     this->get_parameter("publish_joint_control",       publish_joint_control_);
+@@ -107,7 +114,8 @@
+ 
+     body_controller_.poseCommand(target_foot_positions, req_pose_);
+ 
+-    leg_controller_.velocityCommand(target_foot_positions, req_vel_, rosTimeToChampTime(clock_.now()));
++    leg_controller_.velocityCommand(target_foot_positions, req_vel_, rosTimeToChampTime(clock_.now()),
++                                    backward_landing_softness_);
+     kinematics_.inverse(target_joint_positions, target_foot_positions);
+ 
+     publishFootContacts_(foot_contacts);

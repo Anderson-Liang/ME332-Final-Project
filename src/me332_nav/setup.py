@@ -16,6 +16,7 @@ setup(
         (f"share/{package_name}/worlds", glob("worlds/*.sdf")),
     ],
     install_requires=["setuptools"],
+    tests_require=["pytest"],
     maintainer="ME332 project team",
     maintainer_email="robotics@example.invalid",
     description="Course Gazebo worlds and Go2 maze navigation",

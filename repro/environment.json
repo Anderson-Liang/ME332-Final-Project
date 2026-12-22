@@ -1,0 +1,158 @@
+{
+  "schema_version": 1,
+  "captured_on": "2026-12-15",
+  "host_baseline": {
+    "operating_system": "Ubuntu 24.04.4 LTS",
+    "architecture": "x86_64",
+    "python": "3.12.3",
+    "ros_distribution": "jazzy",
+    "gazebo_sim": "8.15.0"
+  },
+  "installer": {
+    "updated_on": "2026-12-17",
+    "supported_platform": {
+      "os_id": "ubuntu",
+      "os_version": "24.04",
+      "architectures": [
+        "x86_64",
+        "amd64"
+      ],
+      "ros_distribution": "jazzy"
+    },
+    "apt_packages": [
+      "git",
+      "curl",
+      "build-essential",
+      "cmake",
+      "patch",
+      "python3-pip",
+      "python3-venv",
+      "python3-colcon-common-extensions",
+      "python3-rosdep",
+      "python3-numpy",
+      "python3-opencv",
+      "python3-scipy",
+      "python3-yaml",
+      "libeigen3-dev",
+      "libportaudio2",
+      "ros-jazzy-desktop",
+      "ros-jazzy-ros-gz",
+      "ros-jazzy-gz-ros2-control",
+      "ros-jazzy-imu-sensor-broadcaster",
+      "ros-jazzy-ros2-controllers",
+      "ros-jazzy-position-controllers",
+      "ros-jazzy-backward-ros"
+    ],
+    "recommended_hardware": {
+      "cpu_cores": 8,
+      "ram_gib": 16,
+      "semantic_model_ram_gib": 32,
+      "free_disk_gib": 50,
+      "gpu_required": false
+    },
+    "system_python_modules": [
+      "cv2",
+      "numpy",
+      "scipy",
+      "yaml"
+    ],
+    "install_requires_confirmation": true
+  },
+  "source_revisions": {
+    "quadruped_ros2_control": {
+      "url": "https://github.com/legubiao/quadruped_ros2_control.git",
+      "commit": "5434c5810d1a7fe223bcfd04550e9d3bfdd4b458",
+      "preparation": "scripts/fetch_go2.sh"
+    },
+    "champ": {
+      "url": "https://github.com/khaledgabr77/unitree_go2_ros2.git",
+      "commit": "55ff151632a0220bf3ae0c0772392615d86da7a8",
+      "preparation": "scripts/prepare_champ.bash"
+    },
+    "go2_rl_lab": {
+      "url": "https://github.com/wty-yy/go2_rl_lab.git",
+      "commit": "6c95d9feef4814c25eb6536e61bb38e1d1d718d4",
+      "preparation": "scripts/rl/prepare.sh"
+    },
+    "llama_cpp_runtime": {
+      "release_tag": "b12977",
+      "reported_version": "1.1.1-dev",
+      "reported_build": "12977",
+      "reported_commit": "1579b0254",
+      "binary_sha256": "fda6b60b616156b6a8c8b1c151de6388121932b241bbd18f47e2fcfdbd9de141"
+    }
+  },
+  "python_environments": {
+    "perception": {
+      "path": ".venv-perception",
+      "uses_system_site_packages": true,
+      "lock_file": "repro/requirements-perception.txt",
+      "required_modules": [
+        "cv2",
+        "mediapipe",
+        "sherpa_onnx",
+        "sounddevice",
+        "vosk",
+        "PIL",
+        "torch",
+        "torchvision"
+      ],
+      "packages": {
+        "numpy": "1.26.4",
+        "opencv-contrib-python": "4.11.0.86",
+        "mediapipe": "0.10.32",
+        "protobuf": "4.21.12",
+        "sherpa-onnx": "2.0.3",
+        "sherpa-onnx-core": "2.0.3",
+        "sounddevice": "0.5.3",
+        "vosk": "0.3.45",
+        "Pillow": "10.2.0"
+      }
+    },
+    "rl": {
+      "path": ".local/rl/env",
+      "uses_system_site_packages": true,
+      "lock_file": "repro/requirements-rl.txt",
+      "required_modules": [
+        "numpy",
+        "onnxruntime",
+        "mujoco"
+      ],
+      "packages": {
+        "numpy": "1.26.4",
+        "onnxruntime": "1.32.0",
+        "mujoco": "3.5.0"
+      }
+    },
+    "gesture_training_runtime": {
+      "path": ".local/gesture-tap/deps",
+      "packages": {
+        "torch": "2.15.0+cpu",
+        "torchvision": "0.29.2+cpu",
+        "numpy": "1.26.4",
+        "pillow": "13.0.0",
+        "filelock": "4.2.4",
+        "fsspec": "2026.9.0",
+        "Jinja2": "3.1.6",
+        "MarkupSafe": "3.0.3",
+        "mpmath": "1.3.0",
+        "networkx": "3.7",
+        "setuptools": "78.1.0",
+        "sympy": "1.14.0",
+        "typing_extensions": "4.16.0"
+      },
+      "wheel_source": "not recorded"
+    }
+  },
+  "installed_package_samples": {
+    "ros-jazzy-ros-gz": "1.0.24-1noble.20261006.041805",
+    "ros-jazzy-ros-gz-sim": "1.0.24-1noble.20261006.035056",
+    "ros-jazzy-controller-manager": "4.48.0-1noble.20260905.073118",
+    "ros-jazzy-position-controllers": "4.43.1-1noble.20261105.145637"
+  },
+  "rebuild_notes": [
+    "ROS and Gazebo baseline records the verified host, while apt and rosdep are not snapshot-pinned.",
+    "Large and local runtime files are excluded by .gitignore and are checked through repro/assets.json.",
+    "Training outputs can be checked against their digests but are not all rebuildable from tracked data."
+  ]
+}

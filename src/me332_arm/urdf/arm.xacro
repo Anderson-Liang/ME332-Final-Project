@@ -37,7 +37,7 @@
       <origin xyz="0.029 ${sign * 0.027} 0"/>
       <parent link="me332_palm_link"/><child link="me332_${side}_finger_link"/>
       <axis xyz="0 ${sign} 0"/>
-      <limit lower="0" upper="0.03" effort="22" velocity="0.10"/>
+      <limit lower="0" upper="0.048" effort="22" velocity="0.10"/>
       <dynamics damping="1.0" friction="0.05"/>
     </joint>
     <gazebo reference="me332_${side}_finger_link">
@@ -64,7 +64,7 @@
       cx="${0.150}" cy="${0}" cz="${0}" mass="${0.11}" color="0.97 0.46 0.13 1"/>
     <xacro:me332_pitch name="arm_elbow_joint" parent="me332_upper_link"
       child="me332_forearm_link" x="0.245" lower="0" upper="2.9" effort="18"/>
-    <xacro:me332_box name="me332_palm_link" x="${0.044}" y="${0.11}" z="${0.035}"
+    <xacro:me332_box name="me332_palm_link" x="${0.044}" y="${0.162}" z="${0.035}"
       cx="${0.018}" cy="${0}" cz="${0}" mass="${0.075}" color="0.15 0.20 0.25 1"/>
     <xacro:me332_pitch name="arm_wrist_joint" parent="me332_forearm_link"
       child="me332_palm_link" x="0.300" lower="-2.70" upper="2.60" effort="8"/>

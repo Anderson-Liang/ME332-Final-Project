@@ -1,0 +1,25 @@
+--- a/champ_base/src/quadruped_controller.cpp
++++ b/champ_base/src/quadruped_controller.cpp
+@@ -27,6 +27,7 @@
+ */
+ 
+ #include <quadruped_controller.h>
++#include <rclcpp/create_timer.hpp>
+ 
+ champ::PhaseGenerator::Time rosTimeToChampTime(const rclcpp::Time& time)
+ {
+@@ -91,10 +92,10 @@
+     base_.setGaitConfig(gait_config_);
+     champ::URDF::loadFromString(base_, this->get_node_parameters_interface(), urdf);
+     joint_names_ = champ::URDF::getJointNames(this->get_node_parameters_interface());
+-    std::chrono::milliseconds period(static_cast<int>(1000/loop_rate));
+-
+-    loop_timer_ = this->create_wall_timer(
+-         std::chrono::duration_cast<std::chrono::milliseconds>(period), std::bind(&QuadrupedController::controlLoop_, this));
++    // Schedule trajectory updates on the same ROS clock that advances the gait phase.
++    loop_timer_ = rclcpp::create_timer(
++        this, get_clock(), rclcpp::Duration::from_seconds(1.0 / loop_rate),
++        std::bind(&QuadrupedController::controlLoop_, this));
+     req_pose_.position.z = gait_config_.nominal_height;
+ }
+ 

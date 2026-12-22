@@ -11,7 +11,8 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import Float64MultiArray, String
 from tf2_ros import TransformBroadcaster
 
-from me332_go2.stairs import Crawl, JOINTS, LEGS, Point, Quaternion, Terrain, feet_from_joints
+from me332_go2.recovery import MeasuredCrawl as Crawl
+from me332_go2.stairs import JOINTS, LEGS, Point, Quaternion, Terrain, feet_from_joints
 
 
 class StairNode(Node):
@@ -106,6 +107,18 @@ class StairNode(Node):
                     f"body_goal=({body.x:.3f}, {body.y:.3f}, {body.z:.3f}) m "
                     f"shift_from=({start.x:.3f}, {start.y:.3f}, {start.z:.3f}) m "
                     f"transfer={self.gait.transfer_duration:.2f} s"
+                )
+            elif (state.startswith(("measured_", "blocked:measured_"))
+                  and self.joints is not None and self.odom is not None and self.loads is not None):
+                from me332_go2.measured_plan import leg_clear, support_margin
+                _, body, q, yaw_rate, velocity = self.odom
+                feet = tuple(body + q.rotate(f) for f in feet_from_joints(self.joints[1]))
+                on_treads = [self.gait._on_anchor(f, a) for f, a in zip(feet, self.gait.anchors)]
+                clear = [leg_clear(self.gait, i, f, body, q) for i, f in enumerate(feet)]
+                self.get_logger().info(
+                    f"{state} body={body} on_treads={on_treads} calf_clear={clear} "
+                    f"margin={support_margin(body, feet):.3f} velocity={velocity} "
+                    f"yaw_rate={yaw_rate:.3f} loads={tuple(round(n, 1) for n in self.loads[1])}"
                 )
             elif state.startswith("blocked:reach:"):
                 self.get_logger().error(f"{state} no touchdown within body clearance and leg reach")

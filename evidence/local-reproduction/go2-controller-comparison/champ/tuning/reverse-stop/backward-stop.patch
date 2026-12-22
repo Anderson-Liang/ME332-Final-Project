@@ -1,0 +1,116 @@
+--- a/include/quadruped_controller.h
++++ b/include/quadruped_controller.h
+@@ -37,6 +37,7 @@
+ 
+ #include <champ/body_controller/body_controller.h>
+ #include <champ/utils/urdf_loader.h>
++#include <champ/leg_controller/backward_stop_transition.h>
+ #include <champ/leg_controller/leg_controller.h>
+ #include <champ/kinematics/kinematics.h>
+ 
+@@ -72,6 +73,7 @@
+     champ::QuadrupedBase base_;
+     champ::BodyController body_controller_;
+     champ::LegController leg_controller_;
++    champ::BackwardStopTransition backward_stop_transition_;
+     champ::Kinematics kinematics_;
+ 
+     std::vector<std::string> joint_names_;
+--- a/include/champ/leg_controller/backward_stop_transition.h
++++ b/include/champ/leg_controller/backward_stop_transition.h
+@@ -0,0 +1,68 @@
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <optional>
++
++namespace champ
++{
++class BackwardStopTransition
++{
++public:
++    void setDuration(double duration_s) {duration_s_ = duration_s;}
++
++    template <class Feet>
++    void apply(Feet &feet, float forward_velocity, bool stationary, double sim_time_s)
++    {
++        if (duration_s_ == 0.0)
++            return;
++
++        if (!stationary)
++        {
++            start_.reset();
++            was_reversing_ = forward_velocity < 0.0f;
++            if (was_reversing_)
++                for (std::size_t i = 0; i < previous_feet_.size(); ++i)
++                    previous_feet_[i] = {feet[i].X(), feet[i].Y(), feet[i].Z()};
++            return;
++        }
++
++        if (was_reversing_)
++        {
++            start_ = sim_time_s;
++            was_reversing_ = false;
++        }
++        if (!start_)
++            return;
++
++        const double elapsed = sim_time_s - *start_;
++        if (elapsed < 0.0 || elapsed >= duration_s_)
++        {
++            start_.reset();
++            return;
++        }
++        const float keep = remaining(static_cast<float>(elapsed / duration_s_));
++        // Swing feet settle quickly, without a one-tick drop to the standing height.
++        constexpr double swing_settle_s = 0.030;
++        const float swing_keep = remaining(static_cast<float>(std::min(1.0, elapsed / std::min(duration_s_, swing_settle_s))));
++        for (std::size_t i = 0; i < previous_feet_.size(); ++i)
++        {
++            auto &foot = feet[i];
++            const auto &previous = previous_feet_[i];
++            foot.X() += keep * (previous.x - foot.X());
++            foot.Y() += keep * (previous.y - foot.Y());
++            const float height_delta = previous.z - foot.Z();
++            foot.Z() += (height_delta > 0.0f ? swing_keep : keep) * height_delta;
++        }
++    }
++
++private:
++    static float remaining(float phase) {return 1.0f - phase * phase * (3.0f - 2.0f * phase);}
++
++    struct FootPosition {float x, y, z;};
++    std::array<FootPosition, 4> previous_feet_{};
++    std::optional<double> start_;
++    double duration_s_ = 0.0;
++    bool was_reversing_ = false;
++};
++}
+--- a/src/quadruped_controller.cpp
++++ b/src/quadruped_controller.cpp
+@@ -66,6 +66,11 @@
+     if (!std::isfinite(backward_landing_softness) || backward_landing_softness < 0.0 || backward_landing_softness > 0.9)
+         throw std::invalid_argument("gait.backward_landing_softness must be in [0, 0.9]");
+     backward_landing_softness_ = static_cast<float>(backward_landing_softness);
++    double backward_stop_transition_s;
++    this->get_parameter_or("gait.backward_stop_transition_s", backward_stop_transition_s, 0.0);
++    if (!std::isfinite(backward_stop_transition_s) || backward_stop_transition_s < 0.0 || backward_stop_transition_s > 0.25)
++        throw std::invalid_argument("gait.backward_stop_transition_s must be in [0, 0.25]");
++    backward_stop_transition_.setDuration(backward_stop_transition_s);
+     this->get_parameter("publish_foot_contacts",       publish_foot_contacts_);
+     this->get_parameter("publish_joint_states",        publish_joint_states_);
+     this->get_parameter("publish_joint_control",       publish_joint_control_);
+@@ -114,8 +119,11 @@
+ 
+     body_controller_.poseCommand(target_foot_positions, req_pose_);
+ 
+-    leg_controller_.velocityCommand(target_foot_positions, req_vel_, rosTimeToChampTime(clock_.now()),
++    const auto now = clock_.now();
++    leg_controller_.velocityCommand(target_foot_positions, req_vel_, rosTimeToChampTime(now),
+                                     backward_landing_softness_);
++    const bool stationary = req_vel_.linear.x == 0.0f && req_vel_.linear.y == 0.0f && req_vel_.angular.z == 0.0f;
++    backward_stop_transition_.apply(target_foot_positions, req_vel_.linear.x, stationary, now.seconds());
+     kinematics_.inverse(target_joint_positions, target_foot_positions);
+ 
+     publishFootContacts_(foot_contacts);

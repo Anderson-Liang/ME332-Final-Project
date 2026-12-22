@@ -1,0 +1,12 @@
+# Relative, in-place turn. Use "left" (CCW) or "right" (CW) and 1..360 degrees.
+string direction
+float64 degrees
+---
+bool success
+# Signed odometry displacement in degrees, positive counterclockwise.
+float64 actual_degrees
+string message
+---
+# Signed cumulative travel and signed error, including during settling.
+float64 actual_degrees
+float64 remaining_degrees

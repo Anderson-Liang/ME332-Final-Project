@@ -39,7 +39,22 @@ class Navigator(Node):
         self.tilt_guard = TiltGuard(
             math.radians(self.value("max_body_tilt_deg")), self.value("tilt_hold_seconds")
         )
-        self.maze = load_maze(self.value("maze_config"))
+        self.declare_parameter("online_maze", False)
+        self.declare_parameter("goal_high_step", False)
+        self.goal_gait = None
+        self.online = None
+        if self.value("online_maze"):
+            from me332_nav.online_maze import OnlineMaze
+
+            self.online = OnlineMaze(self, speed=self.value("max_linear_speed"),
+                                     turn=self.value("max_angular_speed"), notify=self.report_progress)
+            self.create_service(Trigger, "/me332/finish_maze", self.on_finish_maze)
+            if self.value("goal_high_step"):
+                from me332_nav.goal_gait import GoalGait
+
+                self.goal_gait = GoalGait.attach(self, active=self.on_goal_approach)
+        else:
+            self.maze = load_maze(self.value("maze_config"))
         self.latest_pose = None
         self.body_tilt = None
         self.odom_sim_time = None
@@ -67,6 +82,10 @@ class Navigator(Node):
         self.state = state
         self.status.publish(String(data=state))
 
+    def report_progress(self, message):
+        self.detail.publish(String(data=message))
+        self.get_logger().info(message)
+
     def on_odometry(self, message):
         if message.header.frame_id != self.value("odom_frame"):
             return
@@ -92,30 +111,74 @@ class Navigator(Node):
             and time.monotonic() - self.odom_received_at <= self.value("odom_timeout")
         )
 
-    def ready(self):
-        return (
-            self.odometry_available() and self.get_clock().now().nanoseconds > 0
-            and self.body_tilt <= self.tilt_guard.limit
-        )
+    def readiness_status(self):
+        if not self.odometry_available():
+            return "waiting_for_odom"
+        if self.get_clock().now().nanoseconds <= 0:
+            return "waiting_for_clock"
+        if self.body_tilt > self.tilt_guard.limit:
+            return "waiting_for_upright_pose"
+        if self.online is not None:
+            if not self.online.ready(self.odom_sim_time):
+                return "waiting_for_lidar_map"
+            if self.online.pickup is None:
+                return "waiting_for_red_ball"
+        return "idle"
 
-    def on_start(self, _request, response):
+    def on_finish_maze(self, request, response):
+        return self.on_start(request, response, finish_maze=True)
+
+    def on_goal_approach(self):
+        return self.online is not None and self.follower is self.online and self.online.docking
+
+    def update_goal_gait(self):
+        distance = None
+        if self.on_goal_approach() and self.odometry_available():
+            distance = math.dist((self.latest_pose.x, self.latest_pose.y), self.online.goal)
+        before = self.goal_gait.applied
+        self.goal_gait.update(distance, self.odom_sim_time)
+        height = self.goal_gait.applied
+        if height is not None and height != before:
+            self.report_progress(f'CHAMP 已确认抬腿高度 {height * 100:g} cm')
+
+    def on_start(self, _request, response, finish_maze=False):
         if self.follower is not None:
             response.message = "Navigation is already running"
             return response
-        if not self.ready():
-            response.message = "Awaiting a running ROS clock and fresh, upright world-aligned odometry"
+        readiness = self.readiness_status()
+        if readiness != "idle":
+            response.message = readiness
             return response
         pose = self.latest_pose
         try:
-            start = self.maze.cell_at(pose.x, pose.y)
-            route = self.maze.plan(start, self.maze.goal_cell)
-            self.follower = WaypointFollower(
-                [self.maze.center(cell) for cell in route], self.maze.goal_yaw,
-                max_linear=self.value("max_linear_speed"),
-                max_angular=self.value("max_angular_speed"),
-                dock_tolerance=self.value("dock_tolerance"),
-                max_lateral=self.value("max_lateral_speed"),
-            )
+            self.destination = "maze goal" if finish_maze else "pickup dock"
+            if self.online and finish_maze:
+                if self.online.openings is None:
+                    raise ValueError("Pickup must precede exploration")
+                self.follower = self.online
+                points = "online lidar exploration"
+            else:
+                if self.online:
+                    from me332_nav.online_maze import clear_segment
+
+                    dock, heading = self.online.pickup
+                    if not clear_segment(self.online.grid, (pose.x, pose.y), dock):
+                        raise ValueError("No clear lidar path to the observed pickup")
+                    self.online.begin(pose)
+                    self.online.publish([(pose.x, pose.y), dock])
+                    points = [dock]
+                else:
+                    start = self.maze.cell_at(pose.x, pose.y)
+                    route = self.maze.plan(start, self.maze.goal_cell)
+                    points = [self.maze.center(cell) for cell in route]
+                    heading = self.maze.goal_yaw
+                self.follower = WaypointFollower(
+                    points, heading,
+                    max_linear=self.value("max_linear_speed"),
+                    max_angular=self.value("max_angular_speed"),
+                    dock_tolerance=self.value("dock_tolerance"),
+                    max_lateral=self.value("max_lateral_speed"),
+                )
         except ValueError as error:
             response.message = str(error)
             return response
@@ -124,7 +187,7 @@ class Navigator(Node):
         self.tilt_guard.raised_at = None
         self.set_status("running")
         response.success = True
-        response.message = f"Accepted pickup dock route {route}"
+        response.message = f"Accepted {self.destination} route {points}"
         self.get_logger().info(response.message)
         return response
 
@@ -140,6 +203,8 @@ class Navigator(Node):
     def finish(self, state, detail):
         self.command.publish(Twist())
         self.follower = None
+        if self.goal_gait:
+            self.update_goal_gait()
         self.settle_started_at = None
         self.detail.publish(String(data=detail))
         self.set_status(state)
@@ -149,11 +214,13 @@ class Navigator(Node):
             self.get_logger().error(detail)
 
     def control(self):
+        if self.goal_gait:
+            self.update_goal_gait()
         if self.follower is None:
-            if self.state == "waiting_for_odom" and self.ready():
-                self.set_status("idle")
-            elif self.state == "idle" and not self.ready():
-                self.set_status("waiting_for_odom")
+            if self.state == "idle" or self.state.startswith("waiting_for_"):
+                readiness = self.readiness_status()
+                if readiness != self.state:
+                    self.set_status(readiness)
             return
         if not self.odometry_available():
             self.finish("failed", "Fresh odometry was lost during navigation")
@@ -178,14 +245,21 @@ class Navigator(Node):
                 self.command.publish(Twist())
             return
 
-        previous_index = self.follower.index
-        command = self.follower.step(self.latest_pose)
+        if self.follower is self.online:
+            try:
+                command = self.online.step(self.latest_pose, self.odom_sim_time, tilt=self.body_tilt)
+            except RuntimeError as error:
+                self.finish("failed", str(error))
+                return
+        else:
+            previous_index = self.follower.index
+            command = self.follower.step(self.latest_pose)
         velocity = Twist()
         velocity.linear.x = command.linear
         velocity.linear.y = command.lateral
         velocity.angular.z = command.angular
         self.command.publish(velocity)
-        if self.follower.index != previous_index:
+        if self.follower is not self.online and self.follower.index != previous_index:
             pose = self.latest_pose
             self.get_logger().info(
                 f"Reached waypoint {previous_index + 1}/{len(self.follower.waypoints)} at "
@@ -200,7 +274,7 @@ class Navigator(Node):
         if (now - self.settle_started_at).nanoseconds * 1e-9 >= self.value("settle_time"):
             pose = self.latest_pose
             self.finish(
-                "succeeded", f"Reached pickup dock at ({pose.x:.3f}, {pose.y:.3f}), "
+                "succeeded", f"Reached {self.destination} at ({pose.x:.3f}, {pose.y:.3f}), "
                 f"yaw {pose.yaw:.3f} rad after {elapsed:.1f} seconds"
             )
 

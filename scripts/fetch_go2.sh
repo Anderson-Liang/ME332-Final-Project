@@ -27,7 +27,20 @@ if [[ "$(git -C "$checkout" rev-parse --verify HEAD 2>/dev/null || true)" != "$r
   git -C "$checkout" checkout --detach "$revision"
 fi
 
-for patch in "$patches/go2-simulation.patch" "$patches/go2-gait-clock.patch"; do
+# Motor and ownership patches extend the same simulation code. A later layer
+# can change context used to detect an earlier layer's reverse application.
+patches_to_apply=()
+if git -C "$checkout" apply --reverse --check "$patches/go2-hybrid-ownership.patch" 2>/dev/null; then
+  printf 'Go2 motor and ownership layers are already applied\n'
+  patches_to_apply+=("$patches/go2-gait-clock.patch")
+else
+  if ! git -C "$checkout" apply --reverse --check "$patches/go2-rl-motor.patch" 2>/dev/null; then
+    patches_to_apply+=("$patches/go2-simulation.patch")
+  fi
+  patches_to_apply+=("$patches/go2-gait-clock.patch" "$patches/go2-rl-motor.patch"
+                    "$patches/go2-hybrid-ownership.patch")
+fi
+for patch in "${patches_to_apply[@]}"; do
   if git -C "$checkout" apply --reverse --check "$patch" >/dev/null 2>&1; then
     printf '%s is already applied\n' "${patch##*/}"
   else

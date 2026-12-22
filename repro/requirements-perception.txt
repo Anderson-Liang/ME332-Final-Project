@@ -1,0 +1,26 @@
+# Installed dependency closure observed in .venv-perception on Ubuntu 24.04.
+# Versions are pinned. ROS Python modules and some entries are supplied by
+# system-site-packages. This file records versions and does not pin wheel hashes.
+--extra-index-url https://download.pytorch.org/whl/cpu
+absl-py==2.5.1
+cffi==2.1.1
+flatbuffers==25.12.19
+matplotlib==3.6.3
+mediapipe==0.10.32
+numpy==1.26.4
+opencv-contrib-python==4.11.0.86
+Pillow==10.2.0
+protobuf==4.21.12
+pycparser==3.12
+requests==2.31.0
+scipy==1.11.4
+sherpa_onnx==2.0.3
+sherpa-onnx-core==2.0.3
+srt==3.5.3
+sounddevice==0.5.3
+setuptools==79.0.1
+torch==2.14.1+cpu
+torchvision==0.29.1+cpu
+tqdm==4.70.1
+vosk==0.3.45
+websockets==17.4

@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 800" width="1280" height="800" role="img" aria-labelledby="title desc">
+  <title id="title">岔路回溯迷宫 · 探索路线示意</title>
+  <desc id="desc">从右上青色圆盘出发，进入两格深的盲道。返回岔口后由短支路绕向左下紫色终点。路线仅用于说明，往返箭头错开绘制。</desc>
+  <rect width="1280" height="800" fill="#f7f9fc"/>
+  <g font-family="Noto Sans CJK SC, Microsoft YaHei, sans-serif" fill="#142e42">
+    <rect x="24" y="24" width="752" height="752" rx="18" fill="#fff" stroke="#d9e2ea"/>
+    <g stroke="#dfe8ee" stroke-width="1" stroke-dasharray="5 5">
+      <path d="M112 112V688 M112 112H688"/>
+      <path d="M208 112V688 M112 208H688"/>
+      <path d="M304 112V688 M112 304H688"/>
+      <path d="M400 112V688 M112 400H688"/>
+      <path d="M496 112V688 M112 496H688"/>
+      <path d="M592 112V688 M112 592H688"/>
+      <path d="M688 112V688 M112 688H688"/>
+    </g>
+    <g fill="#1e3548">
+      <rect x="104" y="112" width="16" height="480"/>
+      <rect x="208" y="680" width="480" height="16"/>
+      <rect x="112" y="104" width="480" height="16"/>
+      <rect x="680" y="208" width="16" height="480"/>
+      <rect x="736" y="56" width="16" height="152"/>
+      <rect x="592" y="48" width="152" height="16"/>
+      <rect x="688" y="200" width="56" height="16"/>
+      <rect x="584" y="56" width="16" height="56"/>
+      <rect x="48" y="592" width="16" height="152"/>
+      <rect x="56" y="736" width="152" height="16"/>
+      <rect x="56" y="584" width="56" height="16"/>
+      <rect x="200" y="688" width="16" height="56"/>
+    </g>
+    <g fill="#526f85">
+      <rect x="584" y="496" width="16" height="96"/>
+      <rect x="488" y="112" width="16" height="192"/>
+      <rect x="488" y="400" width="16" height="192"/>
+      <rect x="392" y="304" width="16" height="288"/>
+      <rect x="296" y="496" width="16" height="192"/>
+      <rect x="200" y="304" width="16" height="96"/>
+      <rect x="304" y="200" width="192" height="16"/>
+      <rect x="112" y="200" width="96" height="16"/>
+      <rect x="496" y="296" width="96" height="16"/>
+      <rect x="208" y="296" width="192" height="16"/>
+      <rect x="496" y="392" width="192" height="16"/>
+      <rect x="304" y="392" width="96" height="16"/>
+      <rect x="208" y="488" width="96" height="16"/>
+      <rect x="496" y="584" width="96" height="16"/>
+      <rect x="400" y="584" width="96" height="16" fill="#cd4828"/>
+    </g>
+    <circle cx="715.2" cy="137.6" r="4.2" fill="#da4530"/>
+    <circle cx="715.2" cy="118.4" r="4.2" fill="#0c975b"/>
+    <circle cx="715.2" cy="99.2" r="4.2" fill="#3160d0"/>
+    <g fill="none" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M640 160V332Q640 352 620 352H448" stroke="#1763bf"/>
+      <path d="M448 352Q460 352 460 369V530C460 550 436 550 436 530V369Q436 352 448 352" stroke="#db570f"/>
+      <path d="M448 352V276Q448 256 428 256H180Q160 256 160 276V640" stroke="#00836f"/>
+    </g>
+    <path d="M-9 -10L10 0 -9 10Z" transform="translate(640 252) rotate(90)" fill="#1763bf"/>
+    <path d="M-9 -10L10 0 -9 10Z" transform="translate(550 352) rotate(180)" fill="#1763bf"/>
+    <path d="M-9 -10L10 0 -9 10Z" transform="translate(460 434) rotate(90)" fill="#db570f"/>
+    <path d="M-9 -10L10 0 -9 10Z" transform="translate(436 477) rotate(-90)" fill="#db570f"/>
+    <path d="M-9 -10L10 0 -9 10Z" transform="translate(448 302) rotate(-90)" fill="#00836f"/>
+    <path d="M-9 -10L10 0 -9 10Z" transform="translate(305 256) rotate(180)" fill="#00836f"/>
+    <path d="M-9 -10L10 0 -9 10Z" transform="translate(160 402) rotate(90)" fill="#00836f"/>
+    <path d="M-9 -10L10 0 -9 10Z" transform="translate(160 556) rotate(90)" fill="#00836f"/>
+    <circle cx="640" cy="160" r="24" fill="#41e3e5" stroke="#007c87" stroke-width="2"/>
+    <text x="640" y="168" font-size="23" font-weight="700" text-anchor="middle">起</text>
+    <circle cx="160" cy="640" r="32" fill="#ee78ed" stroke="#9236ac" stroke-width="2"/>
+    <text x="160" y="648" font-size="23" font-weight="700" text-anchor="middle">终</text>
+    <circle cx="448" cy="352" r="11" fill="#fff" stroke="#152f43" stroke-width="5"/>
+    <path d="M628 744H724M628 738V750M724 738V750" stroke="#496273" stroke-width="2"/>
+    <text x="676" y="732" text-anchor="middle" font-size="16" fill="#405b6b">1.2 m</text>
+    <text x="827" y="86" font-size="18" fill="#326483" font-weight="700" letter-spacing="2">ME332  /  GO2</text>
+    <text x="827" y="151" font-size="48" font-weight="700">岔路回溯迷宫</text>
+    <text x="828" y="196" font-size="21" fill="#496273">第二张平地地图 · 6 × 6 格</text>
+    <path d="M827 232H1230M827 629H1230" stroke="#cedbe4" stroke-width="2"/>
+    <path d="M831 278h29" stroke="#1763bf" stroke-width="7" stroke-linecap="round"/>
+    <text x="878" y="287" font-size="27" font-weight="700">从青圈出发</text>
+    <text x="828" y="330" font-size="20" fill="#405968">完成红球抓放，边走边建图。</text>
+    <path d="M831 404h29" stroke="#db570f" stroke-width="7" stroke-linecap="round"/>
+    <text x="878" y="413" font-size="27" font-weight="700">走进盲道</text>
+    <text x="828" y="456" font-size="20" fill="#405968">优先探索 2.4 m 长支路，尽头掉头。</text>
+    <path d="M831 530h29" stroke="#00836f" stroke-width="7" stroke-linecap="round"/>
+    <text x="878" y="539" font-size="27" font-weight="700">返回岔口</text>
+    <text x="828" y="582" font-size="20" fill="#405968">从另一侧绕行，相机识别紫圈。</text>
+    <text x="827" y="684" font-size="22" font-weight="700">确认紫圈后，50 cm 内抬腿 5 cm</text>
+    <text x="828" y="727" font-size="18" fill="#52697b">箭头仅示意方向，往返线已错开绘制。</text>
+  </g>
+</svg>

@@ -18,4 +18,5 @@ if [[ ! -r /etc/ros/rosdep/sources.list.d/20-default.list ]]; then
 fi
 rosdep update --rosdistro jazzy
 rosdep install --from-paths src --ignore-src --rosdistro jazzy -y
-colcon build --symlink-install --executor sequential
+bash scripts/prepare_champ.bash
+colcon build --base-paths src --symlink-install --executor sequential

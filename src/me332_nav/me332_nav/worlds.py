@@ -26,7 +26,7 @@ def numbers(values):
     return " ".join(f"{value:.6g}" for value in values)
 
 
-def box_model(world, name, pose, size, color, static=True, link_name="link"):
+def box_model(world, name, pose, size, color, static=True, link_name="link", *, collidable=True):
     model = element(world, "model", name=name)
     element(model, "static", str(static).lower())
     element(model, "pose", numbers((*pose, 0, 0, 0)))
@@ -39,11 +39,14 @@ def box_model(world, name, pose, size, color, static=True, link_name="link"):
         x, y, z = size
         for axis, square_sum in (("ixx", y*y + z*z), ("iyy", x*x + z*z), ("izz", x*x + y*y)):
             element(tensor, axis, numbers((mass * square_sum / 12,)))
-    collision = element(link, "collision", name="collision")
-    visual = element(link, "visual", name="visual")
-    for shape in (collision, visual):
-        box = element(element(shape, "geometry"), "box")
+    shapes = ("collision", "visual") if collidable else ("visual",)
+    for shape in shapes:
+        shape_element = element(link, shape, name=shape)
+        box = element(element(shape_element, "geometry"), "box")
         element(box, "size", numbers(size))
+    visual = link.find("visual")
+    if not collidable:
+        element(visual, "cast_shadows", "false")
     material = element(visual, "material")
     element(material, "ambient", color)
     element(material, "diffuse", color)
@@ -85,10 +88,10 @@ def make_world(name):
     return root, world
 
 
-def cubes(world, locations):
+def cubes(world, locations, *, prefix="me332"):
     for color, x, y in locations:
         box_model(
-            world, f"me332_{color}_cube", (x, y, CUBE_SIZE / 2), (CUBE_SIZE,) * 3,
+            world, f"{prefix}_{color}_cube", (x, y, CUBE_SIZE / 2), (CUBE_SIZE,) * 3,
             CUBE_COLORS[color], static=False, link_name="cube_link",
         )
 
@@ -98,13 +101,10 @@ def formatted(root):
     return '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
 
 
-def maze_world(maze):
-    root, world = make_world("me332_maze")
-    center_x = maze.origin[0] + maze.columns * maze.cell_size / 2
-    center_y = maze.origin[1] + maze.rows * maze.cell_size / 2
-    size = (maze.columns * maze.cell_size + 1.0, maze.rows * maze.cell_size + 1.0, 0.10)
-    box_model(world, "maze_floor", (center_x, center_y, -0.05), size, "0.37 0.42 0.47 1")
+def maze_walls(world, maze, *, entrance=None, clockwise=False, y_offset=0.0):
     for wall in maze.walls():
+        if wall.name == entrance:
+            continue
         boundary = (
             wall.name.startswith("wall_ns") and (
                 abs(wall.x - maze.origin[0]) < 1e-9
@@ -116,10 +116,32 @@ def maze_world(maze):
             )
         )
         paint = "0.12 0.22 0.31 1" if boundary else "0.23 0.42 0.51 1"
+        x, y, dx, dy = wall.x, wall.y, wall.dx, wall.dy
+        if clockwise:
+            x, y, dx, dy = y, -x, dy, dx
         box_model(
-            world, wall.name, (wall.x, wall.y, maze.wall_height / 2),
-            (wall.dx, wall.dy, maze.wall_height), paint,
+            world, wall.name, (x, y + y_offset, maze.wall_height / 2),
+            (dx, dy, maze.wall_height), paint,
         )
+
+
+def stair_models(world, lane_y):
+    for surface in SURFACES[:-1]:
+        paint = "0.62 0.40 0.19 1" if surface.name == "ascending_3" else "0.46 0.28 0.16 1"
+        box_model(
+            world, f"stair_{surface.name}",
+            ((surface.left + surface.right) / 2, lane_y, surface.height / 2),
+            (surface.right - surface.left, WIDTH, surface.height), paint,
+        )
+
+
+def maze_world(maze):
+    root, world = make_world("me332_maze")
+    center_x = maze.origin[0] + maze.columns * maze.cell_size / 2
+    center_y = maze.origin[1] + maze.rows * maze.cell_size / 2
+    size = (maze.columns * maze.cell_size + 1.0, maze.rows * maze.cell_size + 1.0, 0.10)
+    box_model(world, "maze_floor", (center_x, center_y, -0.05), size, "0.37 0.42 0.47 1")
+    maze_walls(world, maze)
     cubes(world, maze.cubes)
     return formatted(root)
 
@@ -127,14 +149,38 @@ def maze_world(maze):
 def steps_world(locations=CUBES):
     root, world = make_world("me332_steps")
     box_model(world, "steps_floor", (3.2, LANE_Y, -0.05), (7.4, 3.4, 0.10), "0.40 0.43 0.46 1")
-    for surface in SURFACES[:-1]:
-        paint = "0.62 0.40 0.19 1" if surface.name == "ascending_3" else "0.46 0.28 0.16 1"
-        box_model(
-            world, f"stair_{surface.name}",
-            ((surface.left + surface.right) / 2, LANE_Y, surface.height / 2),
-            (surface.right - surface.left, WIDTH, surface.height), paint,
-        )
+    stair_models(world, LANE_Y)
     cubes(world, locations)
+    return formatted(root)
+
+
+def combined_world(maze):
+    root, world = make_world("me332_combined")
+    element(world.find("scene"), "grid", "false")
+    box_model(world, "combined_floor", (3.25, -1.05, -0.05), (8.0, 9.8, 0.10), "0.37 0.42 0.47 1")
+
+    # Paint the route on one continuous collision surface so its edges are flat.
+    for name, x, y, dx, dy, paint in (
+        ("start_pad", 0.8, LANE_Y, 0.76, 0.72, "0.50 0.56 0.57 1"),
+        ("flat_bypass", 3.355, LANE_Y, 4.35, 1.60, "0.43 0.49 0.51 1"),
+        ("far_landing", 6.29, 1.62, 1.52, 3.24, "0.50 0.56 0.57 1"),
+    ):
+        box_model(world, name, (x, y, 0.0015), (dx, dy, 0.001), paint, collidable=False)
+
+    # Go2 faces +x at the start; its left is +y and its right is -y.
+    stair_models(world, 2.50)
+    maze_walls(world, maze, entrance="wall_ns_0_0", clockwise=True, y_offset=-1.20)
+
+    cubes(world, CUBES)
+    cubes(
+        world, (("red", 6.45, 1.29), ("green", 6.45, 1.58), ("blue", 6.45, 1.87)),
+        prefix="me332_far",
+    )
+    # Original maze cells (1,3), (2,1), and (3,3), respectively.
+    cubes(
+        world, (("red", 3.55, -3.10), ("green", 1.70, -3.57), ("blue", 3.70, -4.95)),
+        prefix="me332_maze",
+    )
     return formatted(root)
 
 
@@ -154,6 +200,7 @@ def main():
     (worlds / "me332_steps_cargo.sdf").write_text(
         steps_world(CARGO_CUBES), encoding="utf-8", newline="\n",
     )
+    (worlds / "自制楼梯迷宫混合地图.sdf").write_text(combined_world(maze), encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

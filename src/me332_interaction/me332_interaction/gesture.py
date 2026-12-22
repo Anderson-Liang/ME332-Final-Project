@@ -6,6 +6,7 @@ from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 import json
 import math
+import os
 from pathlib import Path
 from statistics import mean, median
 import sys
@@ -340,24 +341,68 @@ def landmark_record(frame, timestamp, height, width, result, arms):
     }
 
 
-def command_publisher(stack):
+def command_publisher(stack, *, node_name="me332_gesture_frontend", subscriber_node=None,
+                      motion_feedback=None, connection_timeout=4.0, continuous=False):
+    roots = []
+    for name in ("ME332_WORKSPACE_ROOT", "ME332_WORKSPACE_ENV_LOADED"):
+        configured = os.environ.get(name)
+        if configured:
+            roots.append(Path(configured).expanduser())
+    roots.extend(Path(__file__).resolve().parents)
+    try:
+        from ament_index_python.packages import get_package_prefix
+        roots.extend(Path(get_package_prefix("me332_interaction")).resolve().parents)
+    except (ImportError, LookupError):
+        pass
+    scripts = next((root / "scripts" for root in roots
+                    if (root / "scripts/ros_environment.py").is_file()), None)
+    if scripts is None:
+        from ros_environment import find_workspace_root, load_workspace_environment
+        workspace = find_workspace_root()
+    else:
+        sys.path.insert(0, str(scripts))
+        from ros_environment import find_workspace_root, load_workspace_environment
+        workspace = find_workspace_root(scripts.parent)
+    load_workspace_environment(workspace)
+
     import rclpy
     from rclpy.duration import Duration
     from rclpy.node import Node
+    from rclpy.qos import QoSProfile
     from std_msgs.msg import String
+    from me332_interaction.gesture_ros_feedback import HOLD_TOPIC, MAX_INPUT_AGE_S, REQUEST_TOPIC
 
     rclpy.init(args=[])
     stack.callback(rclpy.try_shutdown)
-    node = Node("me332_gesture_frontend")
+    node = Node(node_name)
     stack.callback(node.destroy_node)
-    publisher = node.create_publisher(String, "/me332/gesture_request", 10)
-    deadline = time.monotonic() + 4.0
-    while publisher.get_subscription_count() == 0:
+    if motion_feedback is not None:
+        motion_feedback.bind(node)
+    topic = HOLD_TOPIC if continuous else REQUEST_TOPIC
+    qos = QoSProfile(depth=1, lifespan=Duration(seconds=MAX_INPUT_AGE_S)) if continuous else 10
+    publisher = node.create_publisher(String, topic, qos)
+
+    def connected():
+        if subscriber_node is None:
+            return publisher.get_subscription_count() > 0
+        return any(info.node_name == subscriber_node for info in node.get_subscriptions_info_by_topic(topic))
+
+    expectation = f" ({subscriber_node})" if subscriber_node is not None else ""
+    deadline = time.monotonic() + connection_timeout
+    while not connected():
         if time.monotonic() >= deadline:
-            raise RuntimeError("No ROS subscriber for /me332/gesture_request")
+            raise RuntimeError(f"No ROS subscriber for {topic}{expectation}")
         rclpy.spin_once(node, timeout_sec=0.10)
 
     def publish(command):
+        if continuous:
+            # Never block the next release behind a per-event acknowledgement.
+            publisher.publish(String(data=command))
+            return
+        if subscriber_node is not None and not connected():
+            raise RuntimeError(f"ROS subscriber unavailable for {topic}{expectation}")
+        if motion_feedback is not None:
+            motion_feedback.started(command)
         publisher.publish(String(data=command))
         if not publisher.wait_for_all_acked(Duration(seconds=2.0)):
             raise RuntimeError("Timed out waiting for ROS delivery acknowledgement")

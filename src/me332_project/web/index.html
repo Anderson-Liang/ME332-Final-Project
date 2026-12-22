@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Go2 · 标准台阶迷宫</title>
+<style>
+:root{font-family:"Noto Sans CJK SC",system-ui,sans-serif;color:#1c2933;background:#edf1f5;color-scheme:light}
+*{box-sizing:border-box}body{margin:0}main{max-width:1100px;margin:auto;padding:28px}
+h1{font-size:27px;margin:0 0 8px}p{line-height:1.7}header p{color:#516472;margin:0 0 20px}
+.card{background:white;border:1px solid #d3dce3;border-radius:12px;padding:20px;margin-bottom:16px}
+h2{font-size:17px;margin:0 0 12px}textarea{width:100%;min-height:125px;resize:vertical;padding:12px;font:inherit;border:1px solid #b4c4cf;border-radius:7px;line-height:1.7}
+button{font:inherit;cursor:pointer;border:1px solid #acbecb;border-radius:6px;background:#fff;color:#23475e;padding:9px 13px;margin:6px 5px 0 0}
+button:disabled{opacity:.4;cursor:default}.primary{background:#145b79;color:white;border-color:#145b79}.danger{background:#ac2f37;color:white;border-color:#ac2f37}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:16px}.muted{color:#586b79;font-size:13px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f7fa;border-radius:7px;padding:12px;min-height:80px;font-size:13px;line-height:1.6}
+ol{padding-left:22px;line-height:1.9}.notice{background:#fff8e8;border:1px solid #e6d59e;padding:12px;border-radius:7px;font-size:13px;line-height:1.7}
+#feedback{font-weight:600;min-height:24px}#sim{line-height:1.8;white-space:pre-line}#history{max-height:180px;overflow:auto}summary{cursor:pointer}progress{width:100%;height:12px}
+@media(max-width:750px){main{padding:14px}.row{grid-template-columns:1fr}}
+</style>
+<main>
+<header><h1>Go2 标准台阶迷宫</h1><p>Qwen3.5-4B · 迷宫语义 LoRA · Gazebo 实时反馈</p></header>
+<section class="card">
+<h2>1　输入自然语言指令</h2>
+<p class="muted">输入整句，点击「确认并解析」。核对物体、路线和放置位置后再执行。起点和楼梯东侧各有一颗红球，请说明取哪颗。</p>
+<textarea id="text" aria-label="原始文本或语音转写" placeholder="把起点的红球带过楼梯，放到另一侧。"></textarea>
+<div><button id="parse" class="primary">确认并解析</button><button id="clear">清空草稿</button></div>
+<details><summary>可选录音输入</summary><button id="record">开始录音并追加</button><button id="finish" disabled>结束录音</button></details>
+<p id="feedback" role="status">等待输入</p>
+<details><summary>可点击填入的测试例句</summary><div id="examples"></div></details>
+</section>
+<div class="row">
+<section class="card"><h2>2　模型语义结果</h2><p id="interpretation">尚未解析</p><ol id="actions"></ol><button id="execute" class="primary" disabled>执行已确认指令</button><details><summary>原始模型 JSON</summary><pre id="json">{}</pre></details></section>
+<section class="card"><h2>3　Gazebo 真实反馈</h2><div id="sim">正在连接</div><progress id="progress" value="0" max="1"></progress><div><button id="cancel" class="danger">停止并暂停仿真</button><button id="reset">复位到起点</button></div><p class="muted">停止会暂停物理仿真。下一条任务前请复位，等待机器人站稳。</p></section>
+</div>
+<div class="notice">每次任务都从起点开始。完成或停止后，先复位场景，再执行下一条指令。起点有红、绿、蓝三颗球，楼梯东侧有红球、绿色圆柱和蓝色方块。抓持、站稳或到位检查失败时，机器人会停车。</div>
+<section class="card"><h2>本窗口测试记录</h2><div id="history" class="muted"></div></section>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const names={start:'起点',east:'楼梯东侧',west:'楼梯西侧',turn:'南侧转身区',goal:'终点'};
+const vias={corridor:'起点通道',stairs:'楼梯',flat:'平地',bypass:'绕行通道',south:'南侧外廊',central:'中部通道'};
+const objects={start:{red:'红球',green:'绿球',blue:'蓝球'},east:{red:'红球',green:'绿色圆柱',blue:'蓝色方块'}};
+const issues={source:'请说明取起点的球，还是楼梯东侧的物体',color:'请说明物体的颜色',destination:'请说明目的地',route:'请选择路线',angle:'请补充转向角度',direction:'请补充转向方向',unsupported_task:'一次只搬一个物体，请用地点描述路线',unsupported_object:'场景中没有该物体',unsupported_location:'场景中没有该地点',contradiction:'请核对相互冲突的动作',invalid_order:'请核对动作顺序'};
+let plan=null, parsing=false, recording=null, statusBusy=true, ready=false, revision=0;
+const examples=['把起点的红球带过楼梯，放到另一侧。','把楼梯东侧的绿色圆柱拿起来，跨过楼梯到西侧，放在地上。','请把楼梯东边的蓝色方块搬到台阶另一边，放到地上。','沿起点通道走到楼梯东侧。','走到楼梯东侧，从南侧绕过楼梯去西侧。','把红球拿走。','向左旋转90度。','原地右转45度。','向右旋转270度。'];
+for(const value of examples){const b=document.createElement('button');b.textContent=value;b.onclick=()=>{if(!recording&&!parsing){$('text').value=value;invalidate();}};$('examples').append(b);}
+function say(text){$('feedback').textContent=text;}
+function log(text){const p=document.createElement('p');p.textContent=new Date().toLocaleTimeString()+'　'+text;$('history').prepend(p);}
+function invalidate(){
+ revision++;plan=null;
+ $('json').textContent='{}';$('actions').replaceChildren();$('interpretation').textContent='尚未解析';
+ say($('text').value.trim()?'请重新确认并解析':'等待输入');update();
+}
+function update(){
+ $('record').disabled=!!recording||parsing;
+ $('finish').disabled=!recording||!recording.running;
+ $('parse').disabled=parsing||!ready||!$('text').value.trim();
+ $('clear').disabled=!!recording||parsing;
+ $('text').readOnly=!!recording||parsing;
+ $('execute').disabled=parsing||!!recording||!plan?.executable||!ready;
+ $('reset').disabled=statusBusy;
+}
+async function request(path,body={}){
+ const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const data=await response.json();if(!response.ok)throw Error(data.error||'操作失败');return data;
+}
+$('text').addEventListener('input',invalidate);
+$('clear').onclick=()=>{$('text').value='';invalidate();say('草稿已清空');};
+$('parse').onclick=async()=>{
+ if(parsing||!ready)return;parsing=true;invalidate();const requested=revision;
+ try{
+  if(recording)await finish();
+  if(requested!==revision)return;
+  const text=$('text').value.trim();if(!text)throw Error('请先输入或录音');
+  say('Qwen 正在解析整句…');
+  const data=await request('/semantic',{text});
+  if(requested!==revision||!ready)return;
+  $('json').textContent=JSON.stringify(data.label,null,2);$('actions').replaceChildren();
+  const label=data.label;
+  const target=label.target?names[label.target.source]+'的'+objects[label.target.source][label.target.color]:'';
+  if(label.intent==='navigate')$('interpretation').textContent=label.actions.every(a=>a.action==='rotate')?'原地转向任务':label.actions.some(a=>a.action==='rotate')?'导航和转向任务':'导航任务';
+  else if(label.intent==='transport')$('interpretation').textContent='搬运目标　'+target;
+  else $('interpretation').textContent=(label.intent==='clarify'?'需要补充信息':'无法执行')+'　'+(issues[label.issue]||label.issue);
+  let supported=true;
+  for(const action of label.actions){
+   const li=document.createElement('li');
+   if(action.action==='move')li.textContent='经'+vias[action.via]+'到'+names[action.to];
+   else if(action.action==='pick')li.textContent='抓取'+target;
+   else if(action.action==='place')li.textContent='在'+names[action.at]+'放下';
+   else if(action.action==='rotate' && ['left','right'].includes(action.direction) && typeof action.degrees==='number' && Number.isFinite(action.degrees) && action.degrees>=1 && action.degrees<=360) li.textContent='原地'+(action.direction==='left'?'左转':'右转')+' '+action.degrees+'°';
+   else {li.textContent='未知或无效动作，请勿执行';supported=false;}
+   $('actions').append(li);
+  }
+  plan={...data, executable:!!data.executable && supported};
+  say(!supported?'包含未知或无效动作，已禁止执行':plan.executable?'解析完成，请核对后点击执行':'未生成执行任务，请补充或修改指令');log(text+' → '+label.intent);
+ }catch(error){if(requested===revision)say(error.message);}finally{parsing=false;update();}
+};
+$('execute').onclick=async()=>{
+ if(!plan?.executable||!ready)return;
+ const token=plan.token;plan=null;statusBusy=true;ready=false;update();
+ try{await request('/execute',{token});say('指令已提交到仿真执行器');log('开始执行');}catch(error){say(error.message);}
+};
+$('cancel').onclick=async()=>{ready=false;invalidate();try{await request('/cancel');say('已请求停止并暂停仿真，下次任务前请复位');log('停止执行');}catch(error){say(error.message);}};
+$('reset').onclick=async()=>{ready=false;statusBusy=true;invalidate();try{await request('/reset');say('正在复位仿真，稍后重新解析指令');}catch(error){say(error.message);}};
+let lastState='';
+async function poll(){
+ try{
+  const response=await fetch('/state');if(!response.ok)throw Error('服务不可用');const s=await response.json();statusBusy=s.busy;
+  ready=!statusBusy&&s.phase==='idle';
+  if(!ready&&(plan||parsing))invalidate();
+  const p=s.pose;
+  $('sim').textContent=s.message+'\n步态　'+s.gait+'\n夹爪　'+s.held+'\n位置　'+(p?p.slice(0,3).map(v=>v.toFixed(3)).join('，')+' m':'等待里程计')+'\n朝向　'+(p?(p[4]*180/Math.PI).toFixed(1)+'°':'等待里程计')+'\n动作进度　'+s.step+' / '+s.total+(s.odom_age>2?'\n里程计已过期或仿真暂停':'');
+  $('progress').max=s.total||1;$('progress').value=s.phase==='completed'?s.total:Math.max(0,s.step-1);
+  const signature=s.phase+s.message;
+  if(signature!==lastState&&['completed','failed','stopped'].includes(s.phase)){log(s.message);say(s.message);}
+  lastState=signature;update();
+ }catch(error){ready=false;statusBusy=true;invalidate();$('sim').textContent='无法连接本地执行服务';}
+ setTimeout(poll,600);
+}
+function append(segments){for(const segment of segments){if(segment.trim())$('text').value+=($('text').value.trim()?'，':'')+segment.trim().replace(/[。！？]+$/,'');}update();}
+async function sendAudio(capture,buffer){
+ capture.queued++;
+ if(capture.queued>64){capture.error='音频处理积压，请结束录音';return;}
+ capture.upload=capture.upload.then(async()=>{
+  const response=await fetch(capture.endpoint+'/audio',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:buffer});
+  const data=await response.json();if(!response.ok)throw Error(data.error);append(data.segments);capture.queued--;
+ }).catch(error=>{capture.error=error.message;});
+}
+$('record').onclick=async()=>{
+ const c={running:false,upload:Promise.resolve(),queued:0};recording=c;invalidate();say('正在连接麦克风');
+ try{
+  c.context=new AudioContext({sampleRate:16000});await c.context.resume();
+  if(c.context.sampleRate!==16000)throw Error('浏览器未提供 16 kHz 音频');
+  c.stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,noiseSuppression:true,echoCancellation:true}});
+  await c.context.audioWorklet.addModule('/pcm-worklet.js');
+  c.worklet=new AudioWorkletNode(c.context,'speech-pcm');
+  c.worklet.port.onmessage=({data})=>{if(data.type==='audio')sendAudio(c,data.buffer);else if(data.type==='flushed')c.flush?.();};
+  const data=await request('/sessions?backend=sensevoice');c.endpoint='/sessions/'+data.session;
+  c.source=c.context.createMediaStreamSource(c.stream);c.worklet.connect(c.context.destination);c.source.connect(c.worklet);c.running=true;
+  say('正在录音，停顿后转写会追加到文本框');update();
+ }catch(error){c.error=error.message;await finish();}
+};
+async function finish(){
+ const c=recording;if(!c)return;if(c.finishing)return c.finishing;
+ c.running=false;update();
+ c.finishing=(async()=>{
+  try{
+   if(c.worklet){await new Promise(resolve=>{c.flush=resolve;c.worklet.port.postMessage('flush');setTimeout(resolve,1000);});}
+   c.stream?.getTracks().forEach(t=>t.stop());c.source?.disconnect();c.worklet?.disconnect();
+   if(c.context&&c.context.state!=='closed')await c.context.close();
+   await c.upload;if(c.endpoint){const data=await request(c.endpoint+'/stop');append(data.segments);}
+   say(c.error||'转写已追加，可继续录音或确认整句');
+  }catch(error){say(error.message);}finally{recording=null;update();}
+ })();return c.finishing;
+}
+$('finish').onclick=finish;
+update();poll();
+</script>
+</html>

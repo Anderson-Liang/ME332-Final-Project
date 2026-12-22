@@ -1,0 +1,110 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -7,6 +7,7 @@
+ 
+ find_package(ament_cmake REQUIRED)
+ find_package(rclcpp REQUIRED)
++find_package(rcl_interfaces REQUIRED)
+ find_package(rclpy REQUIRED)
+ find_package(champ_msgs REQUIRED)
+ find_package(visualization_msgs REQUIRED)
+@@ -23,6 +24,7 @@
+ 
+ 
+ set(dependencies
++  rcl_interfaces
+   rclcpp
+   rclpy
+   champ_msgs
+--- a/include/quadruped_controller.h
++++ b/include/quadruped_controller.h
+@@ -70,6 +70,10 @@
+     champ::Pose req_pose_;
+ 
+     champ::GaitConfig gait_config_;
++    // setGaitConfig reads this string whenever a runtime parameter is applied.
++    std::string knee_orientation_;
++    rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr gait_validation_callback_;
++    rclcpp::node_interfaces::PostSetParametersCallbackHandle::SharedPtr gait_apply_callback_;
+     float backward_landing_softness_ = 0.0f;
+ 
+     champ::QuadrupedBase base_;
+--- a/package.xml
++++ b/package.xml
+@@ -10,6 +10,7 @@
+   <license>BSD</license>
+ 
+   <depend>rclcpp</depend>
++  <depend>rcl_interfaces</depend>
+   <depend>rclpy</depend>
+   <depend>champ</depend>
+   <depend>champ_msgs</depend>
+--- a/src/quadruped_controller.cpp
++++ b/src/quadruped_controller.cpp
+@@ -46,7 +46,6 @@
+     kinematics_(base_)
+ {
+     std::string joint_control_topic = "joint_group_position_controller/command";
+-    std::string knee_orientation;
+     std::string urdf = "";
+ 
+     double loop_rate = 200.0;
+@@ -60,7 +59,7 @@
+     this->get_parameter("gait.stance_depth",           gait_config_.stance_depth);
+     this->get_parameter("gait.stance_duration",        gait_config_.stance_duration);
+     this->get_parameter("gait.nominal_height",         gait_config_.nominal_height);
+-    this->get_parameter("gait.knee_orientation",       knee_orientation);
++    this->get_parameter("gait.knee_orientation",       knee_orientation_);
+     double backward_landing_softness;
+     this->get_parameter_or("gait.backward_landing_softness", backward_landing_softness, 0.0);
+     if (!std::isfinite(backward_landing_softness) || backward_landing_softness < 0.0 || backward_landing_softness > 0.9)
+@@ -135,7 +134,7 @@
+         foot_contacts_publisher_   = this->create_publisher<champ_msgs::msg::ContactsStamped>("foot_contacts", 10);
+     }
+ 
+-    gait_config_.knee_orientation = knee_orientation.c_str();
++    gait_config_.knee_orientation = knee_orientation_.c_str();
+     
+     base_.setGaitConfig(gait_config_);
+     champ::URDF::loadFromString(base_, this->get_node_parameters_interface(), urdf);
+@@ -145,6 +144,40 @@
+         this, get_clock(), rclcpp::Duration::from_seconds(1.0 / loop_rate),
+         std::bind(&QuadrupedController::controlLoop_, this));
+     req_pose_.position.z = gait_config_.nominal_height;
++
++    gait_validation_callback_ = this->add_on_set_parameters_callback(
++        [](const std::vector<rclcpp::Parameter> &parameters) {
++            rcl_interfaces::msg::SetParametersResult result;
++            result.successful = true;
++            for (const auto &parameter : parameters)
++            {
++                if (parameter.get_name() != "gait.swing_height")
++                    continue;
++                if (parameter.get_type() != rclcpp::ParameterType::PARAMETER_DOUBLE ||
++                    !std::isfinite(parameter.as_double()) || parameter.as_double() < 0.0 ||
++                    !std::isfinite(static_cast<float>(parameter.as_double())))
++                {
++                    result.successful = false;
++                    result.reason = "gait.swing_height must be a finite nonnegative float value";
++                    return result;
++                }
++            }
++            return result;
++        });
++    // Apply only after the whole parameter transaction has passed validation.
++    // The executable uses a single-threaded executor, serializing this with controlLoop_.
++    gait_apply_callback_ = this->add_post_set_parameters_callback(
++        [this](const std::vector<rclcpp::Parameter> &parameters) {
++            for (const auto &parameter : parameters)
++            {
++                if (parameter.get_name() == "gait.swing_height")
++                {
++                    gait_config_.swing_height = static_cast<float>(parameter.as_double());
++                    base_.setGaitConfig(gait_config_);
++                    RCLCPP_INFO(get_logger(), "Applied runtime gait.swing_height=%.6f", gait_config_.swing_height);
++                }
++            }
++        });
+ }
+ 
+ void QuadrupedController::controlLoop_()

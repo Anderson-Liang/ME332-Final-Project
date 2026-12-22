@@ -5,7 +5,7 @@ def add_param(element, name, value):
     ElementTree.SubElement(element, "param", {"name": name}).text = str(value)
 
 
-def configure_robot(xml, arm_controller_config, startup_config, stairs_config=None):
+def configure_robot(xml, arm_controller_config, startup_config, stairs_config=None, rl_config=None):
     robot = ElementTree.fromstring(xml)
     control = robot.find("./ros2_control[@name='GazeboSystem']")
     arm_control = robot.find("me332_arm_control")
@@ -31,6 +31,15 @@ def configure_robot(xml, arm_controller_config, startup_config, stairs_config=No
                 raise ValueError(f"Missing position state for {leg}_{joint_type}_joint")
             if state.find("./param[@name='initial_value']") is None:
                 add_param(state, "initial_value", angle)
+            if rl_config:
+                for key, field in (("rl_speed1", "X1"), ("rl_speed2", "X2"),
+                                   ("rl_motoring", "Y1"), ("rl_braking", "Y2")):
+                    add_param(joint, key, rl_config["motor"][field])
+                # Retain the project's supported stance before ROS controllers are activated.
+                add_param(joint, "me332_kp", 130.0)
+                add_param(joint, "me332_kd", 5.0)
+                add_param(joint, "me332_effort_limit", rl_config["motor"]["Y2"])
+                continue
             add_param(joint, "me332_kp", 130.0 if stairs_config is not None else 80.0)
             add_param(joint, "me332_kd", 5.0 if stairs_config is not None else 3.5)
             if stairs_config is not None:
