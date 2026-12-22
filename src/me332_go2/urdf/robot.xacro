@@ -1,0 +1,42 @@
+<?xml version="1.0"?>
+<robot name="me332_go2" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="balance_assist" default="false"/>
+  <xacro:arg name="stair_heading_assist" default="false"/>
+  <xacro:arg name="stair_lateral_damping" default="false"/>
+  <xacro:arg name="stair_longitudinal_damping" default="false"/>
+  <xacro:include filename="$(find go2_description)/xacro/robot.xacro"/>
+  <xacro:include filename="$(find me332_arm)/urdf/arm.xacro"/>
+
+  <link name="base_link"/>
+  <joint name="me332_base_link_joint" type="fixed">
+    <parent link="trunk"/>
+    <child link="base_link"/>
+  </joint>
+  <xacro:me332_arm parent="base_link"/>
+  <!-- The launch script adds these joint interfaces to the existing control system. -->
+  <me332_arm_control>
+    <xacro:me332_arm_control/>
+  </me332_arm_control>
+
+  <xacro:if value="$(arg balance_assist)">
+    <gazebo>
+      <plugin filename="libme332_balance_assist.so" name="me332::BalanceAssist">
+        <hold_heading>$(arg stair_heading_assist)</hold_heading>
+        <lateral_damping>$(arg stair_lateral_damping)</lateral_damping>
+        <longitudinal_damping>$(arg stair_longitudinal_damping)</longitudinal_damping>
+        <longitudinal_damping_start_x>4.60</longitudinal_damping_start_x>
+      </plugin>
+    </gazebo>
+  </xacro:if>
+
+  <gazebo>
+    <plugin filename="gz-sim-odometry-publisher-system"
+            name="gz::sim::systems::OdometryPublisher">
+      <odom_frame>odom</odom_frame>
+      <robot_base_frame>base</robot_base_frame>
+      <odom_topic>/model/me332_go2/odometry</odom_topic>
+      <odom_publish_frequency>30</odom_publish_frequency>
+      <dimensions>3</dimensions>
+    </plugin>
+  </gazebo>
+</robot>

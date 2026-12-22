@@ -1,0 +1,344 @@
+{
+  "schema_version": 2,
+  "captured_on": "2026-12-18",
+  "archives": {
+    "sensevoice": {
+      "source": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2",
+      "prefix": "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17",
+      "bytes": 163002883,
+      "sha256": "7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e"
+    },
+    "llama": {
+      "source": "https://github.com/ggml-org/llama.cpp/releases/download/b12977/llama-b12977-bin-ubuntu-x64.tar.gz",
+      "prefix": "llama-b12977",
+      "bytes": 23770604,
+      "sha256": "59087e9af2e630a53bc41949c297b69a34d8c2b5aa6b60e1aa1fe11804d0a76b"
+    }
+  },
+  "assets": [
+    {
+      "path": "models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/model.int8.onnx",
+      "feature": "voice",
+      "bytes": 239233841,
+      "sha256": "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
+      "rebuildability": "versioned upstream release",
+      "archive": "sensevoice"
+    },
+    {
+      "path": "models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/tokens.txt",
+      "feature": "voice",
+      "bytes": 315894,
+      "sha256": "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
+      "rebuildability": "versioned upstream release",
+      "archive": "sensevoice"
+    },
+    {
+      "path": "models/silero_vad.onnx",
+      "feature": "voice",
+      "bytes": 643854,
+      "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+      "source": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+      "rebuildability": "upstream download, pinned by digest"
+    },
+    {
+      "path": "models/hand_landmarker.task",
+      "feature": "gesture",
+      "bytes": 7819105,
+      "sha256": "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1",
+      "source": "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+      "rebuildability": "versioned upstream download"
+    },
+    {
+      "path": "models/pose_landmarker_lite.task",
+      "feature": "gesture",
+      "bytes": 5777746,
+      "sha256": "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a",
+      "source": "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+      "rebuildability": "versioned upstream download"
+    },
+    {
+      "path": "models/gesture_areslstm_right.pt",
+      "feature": "gesture",
+      "bytes": 1499380,
+      "sha256": "5a7b2f4e6a2e3d66de02bc31836be92a5e02e3983ab703b2594da42f70ba47c9",
+      "source": "project training output; see README gesture training instructions",
+      "rebuildability": "requires the matching dataset and training environment",
+      "bundled": "repro/project-trained-assets/gesture_areslstm_right.pt"
+    },
+    {
+      "path": "models/Qwen3.5-4B-Q4_K_M.gguf",
+      "feature": "semantic",
+      "bytes": 2740937888,
+      "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+      "source": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf",
+      "rebuildability": "pinned Unsloth revision and digest"
+    },
+    {
+      "path": "models/qwen3_5_4b_standard_maze_lora/20261214_epoch1/maze.lora.gguf",
+      "feature": "semantic",
+      "bytes": 6296000,
+      "sha256": "5f0c7e5e4d35b9390618d89cf701eec9a6b5fb5f960f7648992640dc4be8c9f3",
+      "source": "project training output under models/qwen3_5_4b_standard_maze_lora/20261214_epoch1",
+      "rebuildability": "Bundled adapter and SFT data. See data/speech_semantics/README.md for the training input.",
+      "bundled": "repro/project-trained-assets/maze.lora.gguf"
+    },
+    {
+      "path": "models/qwen3_5_4b_combined_lora/rtx3070ti_epoch1/combined.lora.gguf",
+      "feature": "semantic",
+      "bytes": 6296000,
+      "sha256": "df59641cfca9c3cd1b12cd95c15c70078d0e84ecd2f945d5989b7bdb55b6f222",
+      "source": "project training output for the earlier combined scene; see data/speech_semantics/README.md",
+      "rebuildability": "Bundled adapter and SFT data. See data/speech_semantics/README.md for the training input.",
+      "bundled": "repro/project-trained-assets/combined.lora.gguf"
+    },
+    {
+      "path": ".local/llama.cpp/llama-server",
+      "feature": "semantic",
+      "bytes": 30840,
+      "sha256": "fda6b60b616156b6a8c8b1c151de6388121932b241bbd18f47e2fcfdbd9de141",
+      "archive": "llama",
+      "executable": true
+    },
+    {
+      "path": ".local/llama.cpp/libllama-server-impl.so",
+      "feature": "semantic",
+      "bytes": 8287720,
+      "sha256": "2b6c756149576f118fe3a2f89c803652929ea71f0a32314404b140793f0f05c0",
+      "archive": "llama"
+    },
+    {
+      "path": ".local/llama.cpp/libllama-common.so.1.1.1",
+      "feature": "semantic",
+      "bytes": 7378656,
+      "sha256": "e14039c3784e2935bdc8e00dd12e5a313443104eea305acebe32e13110698e3b",
+      "archive": "llama",
+      "soname": "libllama-common.so.1",
+      "link_aliases": [
+        "libllama-common.so"
+      ]
+    },
+    {
+      "path": ".local/llama.cpp/libmtmd.so.1.1.1",
+      "feature": "semantic",
+      "bytes": 3045192,
+      "sha256": "d6bad21aea73793031c8eaedecb332315ec4ce66f7896bff4fc8bb4abf09f713",
+      "archive": "llama",
+      "soname": "libmtmd.so.1",
+      "link_aliases": [
+        "libmtmd.so"
+      ]
+    },
+    {
+      "path": ".local/llama.cpp/libllama.so.1.1.1",
+      "feature": "semantic",
+      "bytes": 6050656,
+      "sha256": "ee3a84a3faa483db4943554398610a4d29f3691e98adac080670a600be1d56ae",
+      "archive": "llama",
+      "soname": "libllama.so.1",
+      "link_aliases": [
+        "libllama.so"
+      ]
+    },
+    {
+      "path": ".local/llama.cpp/libggml.so.1.2.0",
+      "feature": "semantic",
+      "bytes": 51040,
+      "sha256": "cfe565e41d23150d9ca766e40f915d1d6e0d8c45bce154ca53a2028dd39c8583",
+      "archive": "llama",
+      "soname": "libggml.so.1",
+      "link_aliases": [
+        "libggml.so"
+      ]
+    },
+    {
+      "path": ".local/llama.cpp/libggml-base.so.1.2.0",
+      "feature": "semantic",
+      "bytes": 951992,
+      "sha256": "0cdf4d711304fda8c7c59ff0345193c7f8f2b2031853a9a5cede7b4cae8fe74e",
+      "archive": "llama",
+      "soname": "libggml-base.so.1",
+      "link_aliases": [
+        "libggml-base.so"
+      ]
+    },
+    {
+      "path": ".local/llama.cpp/libggml-cpu-alderlake.so",
+      "feature": "semantic",
+      "bytes": 1481600,
+      "sha256": "2c8a63cfd7e8a01ed20320601736e8e9f34ebd8e37ee511481630fc9cc699313",
+      "archive": "llama"
+    },
+    {
+      "path": ".local/rl/policy.onnx",
+      "feature": "rl",
+      "bytes": 6442642,
+      "sha256": "6ad8e4672301be9d2e3c610b2c9a79cf2833993fd0a6b253622e96faab1a8f95",
+      "source": "https://huggingface.co/wty-yy/go2_rl_gym_data/resolve/d1f19f0a486e171c327d8c3da2d31dba294e6586/go2_rl_lab/2026-10-13_15-35-09_mixed1.3.2resume_82.5k_0.6929/exported/policy.onnx"
+    },
+    {
+      "path": ".local/rl/policy.pt",
+      "feature": "rl-training",
+      "bytes": 6399130,
+      "sha256": "bde5210a8114aa08bb0c611e49def1482faa1b2441673e5681374c30b935e32e",
+      "source": "https://huggingface.co/wty-yy/go2_rl_gym_data/resolve/d1f19f0a486e171c327d8c3da2d31dba294e6586/go2_rl_lab/2026-10-13_15-35-09_mixed1.3.2resume_82.5k_0.6929/exported/policy.pt"
+    },
+    {
+      "path": ".local/rl/model_82500.pt",
+      "feature": "rl-training",
+      "bytes": 26367183,
+      "sha256": "48e2018b18bfbaa36cec5911a9295babbdc1a3748b97e47ce2adde7e4ca86e52",
+      "source": "https://huggingface.co/wty-yy/go2_rl_gym_data/resolve/d1f19f0a486e171c327d8c3da2d31dba294e6586/go2_rl_lab/2026-10-13_15-35-09_mixed1.3.2resume_82.5k_0.6929/model_82500.pt"
+    },
+    {
+      "path": ".local/rl/config.yaml",
+      "feature": "rl",
+      "bytes": 77869,
+      "sha256": "c811883b5f96cde90fdc330df7d474d37b1540bbfefe19ba733c95f60c7e5474",
+      "source": "https://huggingface.co/wty-yy/go2_rl_gym_data/resolve/d1f19f0a486e171c327d8c3da2d31dba294e6586/go2_rl_lab/2026-10-13_15-35-09_mixed1.3.2resume_82.5k_0.6929/exported/config.yaml"
+    },
+    {
+      "path": ".local/llama.cpp/LICENSE",
+      "feature": "semantic",
+      "bytes": 1078,
+      "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+      "archive": "llama"
+    },
+    {
+      "path": ".local/llama.cpp/libggml-cpu-cannonlake.so",
+      "feature": "semantic",
+      "bytes": 1640520,
+      "sha256": "70afef29521c70631a939a0727b3d17fff5317a96509df7c203e78a06369dd84",
+      "archive": "llama"
+    },
+    {
+      "path": ".local/llama.cpp/libggml-cpu-cascadelake.so",
+      "feature": "semantic",
+      "bytes": 1656608,
+      "sha256": "3c4b72da0a69d8fa8cfcc2d3dbc97c781a412ad1519fbbf5b13736c93f08aaf6",
+      "archive": "llama"
+    },
+    {
+      "path": ".local/llama.cpp/libggml-cpu-cooperlake.so",
+      "feature": "semantic",
+      "bytes": 1656680,
+      "sha256": "aa6eead9d7c6ddca3c822cb028b9bb98c9b7720938c8cedea921ac1c611a8766",
+      "archive": "llama"
+    },
+    {
+      "path": ".local/llama.cpp/libggml-cpu-haswell.so",
+      "feature": "semantic",
+      "bytes": 1481600,
+      "sha256": "91e6febc4083763bd4b735041f2b44304b18de87a7aabf71ed3312a0b846e20b",
+      "archive": "llama"
+    },
+    {
+      "path": ".local/llama.cpp/libggml-cpu-icelake.so",
+      "feature": "semantic",
+      "bytes": 1656608,
+      "sha256": "c22120b0f99eda820c513cdf5edbc9954498f9eb90adf36d6d4bb18606008ce3",
+      "archive": "llama"
+    },
+    {
+      "path": ".local/llama.cpp/libggml-cpu-ivybridge.so",
+      "feature": "semantic",
+      "bytes": 1421312,
+      "sha256": "05b7f9930f1be0f7061c652772b1020897f2a993df822d3eeca56d525b9c684a",
+      "archive": "llama"
+    },
+    {
+      "path": ".local/llama.cpp/libggml-cpu-piledriver.so",
+      "feature": "semantic",
+      "bytes": 1417192,
+      "sha256": "1eaad439f0b415bb3cc1160491cd738d221d81f8930da344142f1c6cc4d1c717",
+      "archive": "llama"
+    },
+    {
+      "path": ".local/llama.cpp/libggml-cpu-sandybridge.so",
+      "feature": "semantic",
+      "bytes": 1390448,
+      "sha256": "c119dd3afaf32052f33581bfc798f616220dca93863bc969a57ca0b2afbbecde",
+      "archive": "llama"
+    },
+    {
+      "path": ".local/llama.cpp/libggml-cpu-sapphirerapids.so",
+      "feature": "semantic",
+      "bytes": 1922976,
+      "sha256": "74912f77e122fb39d38807aa6e28af370f725296aeb2936b76fa72620f7153dd",
+      "archive": "llama"
+    },
+    {
+      "path": ".local/llama.cpp/libggml-cpu-skylakex.so",
+      "feature": "semantic",
+      "bytes": 1640520,
+      "sha256": "de90e939f774ba10b33d73fc8faa23a2d5353e8a09c4fce3d58d2ce7e66f3e74",
+      "archive": "llama"
+    },
+    {
+      "path": ".local/llama.cpp/libggml-cpu-sse42.so",
+      "feature": "semantic",
+      "bytes": 998208,
+      "sha256": "5b57e4e1a5d8655f8a71e71a58c21c2248eaee3ac34c8ef62d3dae6a0f186a10",
+      "archive": "llama"
+    },
+    {
+      "path": ".local/llama.cpp/libggml-cpu-x64.so",
+      "feature": "semantic",
+      "bytes": 998216,
+      "sha256": "1161558bdf2a95da465f39c8c8a4a241376fee2e2ac546734d12a598cfb36468",
+      "archive": "llama"
+    },
+    {
+      "path": ".local/llama.cpp/libggml-cpu-zen4.so",
+      "feature": "semantic",
+      "bytes": 1656680,
+      "sha256": "a4c28e02864333c051007c56b239e707cdb941b3395d8677079db37fabba9b33",
+      "archive": "llama"
+    },
+    {
+      "path": "models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/LICENSE",
+      "feature": "voice",
+      "bytes": 71,
+      "sha256": "221c6df10b0931a5629adad671ea48fb7747e034c414b6d2bfa275bc3dd4ea17",
+      "archive": "sensevoice",
+      "source": "model license notice in the upstream release archive"
+    }
+  ],
+  "models": {
+    "semantic": {
+      "name": "Qwen3.5-4B Q4_K_M + ME332 标准迷宫 LoRA",
+      "base_model": "Qwen/Qwen3.5-4B",
+      "quantized_repo": "unsloth/Qwen3.5-4B-GGUF",
+      "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/Qwen/Qwen3.5-4B"
+    },
+    "voice": {
+      "name": "SenseVoiceSmall INT8 + Silero VAD",
+      "sensevoice_model": "FunAudioLLM/SenseVoiceSmall",
+      "sensevoice_license": "FunASR Model Open Source License Agreement",
+      "sensevoice_license_url": "https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE",
+      "vad_license": "MIT",
+      "vad_license_url": "https://github.com/snakers4/silero-vad/blob/master/LICENSE"
+    },
+    "gesture": {
+      "name": "MediaPipe Hand Landmarker + Pose Landmarker Lite + ME332 A-ResLSTM",
+      "rgb_nhg_dataset": "A Smartphone Camera Based RGB Video Dataset of Natural Hand Gestures",
+      "dataset_license": "CC-BY-4.0",
+      "dataset_url": "https://data.mendeley.com/datasets/n66hhk695h/2",
+      "project_model": "repro/project-trained-assets/gesture_areslstm_right.pt"
+    },
+    "rl": {
+      "name": "Unitree Go2 RL policy ONNX",
+      "repo": "wty-yy/go2_rl_gym_data",
+      "revision": "d1f19f0a486e171c327d8c3da2d31dba294e6586",
+      "license": "MIT",
+      "license_url": "https://huggingface.co/wty-yy/go2_rl_gym_data"
+    },
+    "llama_cpp": {
+      "name": "llama.cpp CPU server",
+      "version": "b12977",
+      "license": "MIT",
+      "license_url": "https://github.com/ggml-org/llama.cpp/blob/b12977/LICENSE"
+    }
+  }
+}

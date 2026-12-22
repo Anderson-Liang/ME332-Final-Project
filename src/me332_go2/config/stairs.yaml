@@ -1,0 +1,30 @@
+controller_manager:
+  ros__parameters:
+    stair_leg_controller:
+      type: position_controllers/JointGroupPositionController
+
+stair_leg_controller:
+  ros__parameters:
+    joints:
+      - FR_hip_joint
+      - FR_thigh_joint
+      - FR_calf_joint
+      - FL_hip_joint
+      - FL_thigh_joint
+      - FL_calf_joint
+      - RR_hip_joint
+      - RR_thigh_joint
+      - RR_calf_joint
+      - RL_hip_joint
+      - RL_thigh_joint
+      - RL_calf_joint
+
+me332_stair_gait:
+  ros__parameters:
+    # Shared contract with the me332_steps world in me332_nav.
+    stair_edges: [1.80, 2.52, 3.24, 4.09, 4.81, 5.53]
+    stair_heights: [0.10, 0.20, 0.30, 0.20, 0.10, 0.00]
+    lane_y: 0.80
+    stride: 0.155
+    require_contact: true
+    late_lateral_feedback: false

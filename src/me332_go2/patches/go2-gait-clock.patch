@@ -1,0 +1,109 @@
+--- a/controllers/unitree_guide_controller/include/unitree_guide_controller/gait/WaveGenerator.h
++++ b/controllers/unitree_guide_controller/include/unitree_guide_controller/gait/WaveGenerator.h
+@@ -5,15 +5,8 @@
+ 
+ #ifndef WAVEGENERATOR_H
+ #define WAVEGENERATOR_H
+-#include <chrono>
+ #include <controller_common/common/enumClass.h>
+ #include <unitree_guide_controller/common/mathTypes.h>
+-
+-inline long long getSystemTime() {
+-    const auto now = std::chrono::system_clock::now();
+-    const auto duration = now.time_since_epoch();
+-    return std::chrono::duration_cast<std::chrono::microseconds>(duration).count();
+-}
+ 
+ class WaveGenerator {
+ public:
+@@ -21,7 +14,7 @@
+ 
+     ~WaveGenerator() = default;
+ 
+-    void update();
++    void update(double time);
+ 
+     [[nodiscard]] double get_t_stance() const { return period_ * st_ratio_; }
+     [[nodiscard]] double get_t_swing() const { return period_ * (1 - st_ratio_); }
+@@ -34,11 +27,12 @@
+ private:
+     /**
+      * Update phase, contact and status based on current time.
++     * @param elapsed seconds since the first control update
+      * @param phase foot phase
+      * @param contact foot contact
+      * @param status Wave Status
+      */
+-    void calcWave(Vec4 &phase, VecInt4 &contact, WaveStatus status);
++    void calcWave(double elapsed, Vec4 &phase, VecInt4 &contact, WaveStatus status);
+ 
+     double period_{};
+     double st_ratio_{}; // stance phase ratio
+@@ -50,7 +44,9 @@
+     VecInt4 switch_status_;
+     WaveStatus status_past_;
+ 
+-    long start_t_{};
++    bool clock_initialized_{false};
++    double start_t_{};
++    double last_t_{};
+ };
+ 
+ 
+--- a/controllers/unitree_guide_controller/src/gait/WaveGenerator.cpp
++++ b/controllers/unitree_guide_controller/src/gait/WaveGenerator.cpp
+@@ -30,17 +30,22 @@
+             exit(-1);
+         }
+     }
+-    start_t_ = getSystemTime();
+ }
+ 
+-auto WaveGenerator::update() -> void {
+-    calcWave(phase_, contact_, status_);
++void WaveGenerator::update(double time) {
++    if (!clock_initialized_ || time < last_t_) {
++        start_t_ = time;
++        clock_initialized_ = true;
++    }
++    last_t_ = time;
++    const double elapsed = time - start_t_;
++    calcWave(elapsed, phase_, contact_, status_);
+ 
+     if (status_ != status_past_) {
+         if (switch_status_.sum() == 0) {
+             switch_status_.setOnes();
+         }
+-        calcWave(phase_past_, contact_past_, status_past_);
++        calcWave(elapsed, phase_past_, contact_past_, status_past_);
+ 
+         if (status_ == WaveStatus::STANCE_ALL && status_past_ == WaveStatus::SWING_ALL) {
+             contact_past_.setOnes();
+@@ -64,13 +69,12 @@
+     }
+ }
+ 
+-void WaveGenerator::calcWave(Vec4 &phase, VecInt4 &contact, const WaveStatus status) {
++void WaveGenerator::calcWave(double elapsed, Vec4 &phase, VecInt4 &contact, const WaveStatus status) {
+     switch (status) {
+         case WaveStatus::WAVE_ALL: {
+-            const double past_t = static_cast<double>(getSystemTime() - start_t_) * 1e-6;
+             for (int i(0); i < 4; ++i) {
+                 normal_t_(i) =
+-                        fmod(past_t + period_ - period_ * bias_(i), period_) / period_;
++                        fmod(elapsed + period_ - period_ * bias_(i), period_) / period_;
+                 if (normal_t_(i) < st_ratio_) {
+                     contact(i) = 1;
+                     phase(i) = normal_t_(i) / st_ratio_;
+--- a/controllers/unitree_guide_controller/src/UnitreeGuideController.cpp
++++ b/controllers/unitree_guide_controller/src/UnitreeGuideController.cpp
+@@ -71,7 +71,8 @@
+         }
+ 
+         ctrl_component_.robot_model_->update();
+-        ctrl_component_.wave_generator_->update();
++        // Use the same clock as the physics and controller manager.
++        ctrl_component_.wave_generator_->update(time.seconds());
+         ctrl_component_.estimator_->update();
+ 
+         if (mode_ == FSMMode::NORMAL)

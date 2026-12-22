@@ -1,0 +1,75 @@
+--- a/hardwares/gz_quadruped_hardware/src/gz_system.cpp
++++ b/hardwares/gz_quadruped_hardware/src/gz_system.cpp
+@@ -17,6 +17,7 @@
+ #include <gz/msgs/imu.pb.h>
+ #include <gz/msgs/wrench.pb.h>
+ 
++#include <algorithm>
+ #include <limits>
+ #include <map>
+ #include <memory>
+@@ -80,6 +81,8 @@
+ 
+     double joint_kd_cmd;
+ 
++    double me332_effort_limit{0.0};
++
+     /// \brief flag if joint is actuated (has command interfaces) or passive
+     bool is_actuated;
+ 
+@@ -434,6 +437,22 @@
+                 }
+             }
+ 
++            // Optional fixed servo gains for position-only arm control and the
++            // initial leg hold. The Guide controller still owns the leg gains.
++            auto read_servo_parameter = [&joint_info](const char* name)
++            {
++                const auto entry = joint_info.parameters.find(name);
++                return entry == joint_info.parameters.end() ?
++                    0.0 : hardware_interface::stod(entry->second);
++            };
++            if (joint_info.parameters.count("me332_kp"))
++            {
++                auto& joint = this->dataPtr->joints_[j];
++                joint.joint_kp_cmd = read_servo_parameter("me332_kp");
++                joint.joint_kd_cmd = read_servo_parameter("me332_kd");
++                joint.me332_effort_limit = read_servo_parameter("me332_effort_limit");
++            }
++
+             // check if joint is actuated (has command interfaces) or passive
+             this->dataPtr->joints_[j].is_actuated = joint_info.command_interfaces.size() > 0;
+         }
+@@ -712,8 +731,9 @@
+                         this->dataPtr->joints_[i].joint_velocity_cmd -
+                         this->dataPtr->joints_[i].joint_velocity);
+ 
++                const double limit = this->dataPtr->joints_[i].me332_effort_limit;
+                 *jointEffortCmd = sim::components::JointForceCmd(
+-                    {torque});
++                    {limit > 0.0 ? std::clamp(torque, -limit, limit) : torque});
+             }
+         }
+ 
+--- a/controllers/unitree_guide_controller/src/UnitreeGuideController.cpp
++++ b/controllers/unitree_guide_controller/src/UnitreeGuideController.cpp
+@@ -121,6 +121,7 @@
+             stand_pos_ = auto_declare<std::vector<double>>("stand_pos", stand_pos_);
+             stand_kp_ = auto_declare<double>("stand_kp", stand_kp_);
+             stand_kd_ = auto_declare<double>("stand_kd", stand_kd_);
++            auto_declare<bool>("me332_start_standing", false);
+ 
+             get_node()->get_parameter("update_rate", ctrl_interfaces_.frequency_);
+             RCLCPP_INFO(get_node()->get_logger(), "Controller Manager Update Rate: %d Hz", ctrl_interfaces_.frequency_);
+@@ -207,7 +208,11 @@
+         state_list_.trotting = std::make_shared<StateTrotting>(ctrl_interfaces_, ctrl_component_);
+ 
+         // Initialize FSM
+         current_state_ = state_list_.passive;
++        if (get_node()->get_parameter("me332_start_standing").as_bool())
++        {
++            current_state_ = state_list_.fixedStand;
++        }
+         current_state_->enter();
+         next_state_ = current_state_;
+         next_state_name_ = current_state_->state_name;

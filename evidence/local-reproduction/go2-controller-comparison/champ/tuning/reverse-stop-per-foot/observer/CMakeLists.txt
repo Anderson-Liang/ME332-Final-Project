@@ -1,0 +1,23 @@
+cmake_minimum_required(VERSION 3.16)
+project(me332_foot_support_observer LANGUAGES CXX)
+
+find_package(ament_cmake REQUIRED)
+find_package(gz_sim_vendor REQUIRED)
+find_package(gz_plugin_vendor REQUIRED)
+find_package(gz-sim REQUIRED)
+find_package(gz-plugin REQUIRED COMPONENTS register)
+find_package(rclcpp REQUIRED)
+find_package(std_msgs REQUIRED)
+
+add_library(me332_foot_support_observer SHARED foot_support_observer.cpp)
+target_compile_features(me332_foot_support_observer PRIVATE cxx_std_17)
+target_link_libraries(me332_foot_support_observer gz-sim::gz-sim gz-plugin::register)
+ament_target_dependencies(me332_foot_support_observer rclcpp std_msgs)
+
+include(CTest)
+if(BUILD_TESTING)
+  add_executable(test_foot_support_frame test_foot_support_frame.cpp)
+  target_compile_features(test_foot_support_frame PRIVATE cxx_std_17)
+  target_link_libraries(test_foot_support_frame PRIVATE gz-sim::gz-sim)
+  add_test(NAME foot_support_frame COMMAND test_foot_support_frame)
+endif()

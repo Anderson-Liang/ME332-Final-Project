@@ -1,0 +1,10 @@
+controller_manager:
+  ros__parameters:
+    # Match a 2 ms Gazebo physics tick.
+    update_rate: 500
+
+unitree_guide_controller:
+  ros__parameters:
+    # One Guide update every two manager ticks (4 ms).
+    update_rate: 250
+    me332_start_standing: true

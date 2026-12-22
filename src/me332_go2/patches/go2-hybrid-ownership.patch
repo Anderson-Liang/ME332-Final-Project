@@ -1,0 +1,158 @@
+diff --git a/hardwares/gz_quadruped_hardware/include/gz_quadruped_hardware/gz_system.hpp b/hardwares/gz_quadruped_hardware/include/gz_quadruped_hardware/gz_system.hpp
+--- a/hardwares/gz_quadruped_hardware/include/gz_quadruped_hardware/gz_system.hpp
++++ b/hardwares/gz_quadruped_hardware/include/gz_quadruped_hardware/gz_system.hpp
+@@ -52,6 +52,10 @@
+         // Documentation Inherited
+         CallbackReturn on_deactivate(const rclcpp_lifecycle::State &previous_state) override;
+ 
++        hardware_interface::return_type perform_command_mode_switch(
++            const std::vector<std::string> &start_interfaces,
++            const std::vector<std::string> &stop_interfaces) override;
++
+         // Documentation Inherited
+         hardware_interface::return_type read(
+             const rclcpp::Time &time,
+diff --git a/hardwares/gz_quadruped_hardware/src/gz_system.cpp b/hardwares/gz_quadruped_hardware/src/gz_system.cpp
+--- a/hardwares/gz_quadruped_hardware/src/gz_system.cpp
++++ b/hardwares/gz_quadruped_hardware/src/gz_system.cpp
+@@ -47,6 +47,7 @@
+ #include <hardware_interface/hardware_info.hpp>
+ #include <hardware_interface/lexical_casts.hpp>
+ #include <hardware_interface/types/hardware_interface_type_values.hpp>
++#include "gz_quadruped_hardware/command_ownership.hpp"
+ 
+ struct jointData
+ {
+@@ -84,6 +85,8 @@
+     double joint_kd_cmd;
+ 
+     double me332_effort_limit{0.0};
++    double me332_default_kp{0.0}, me332_default_kd{0.0};
++    gz_quadruped_hardware::CommandOwnership ownership;
+ 
+     /// \brief flag if joint is actuated (has command interfaces) or passive
+     bool is_actuated;
+@@ -463,6 +466,8 @@
+                 auto& joint = this->dataPtr->joints_[j];
+                 joint.joint_kp_cmd = read_servo_parameter("me332_kp");
+                 joint.joint_kd_cmd = read_servo_parameter("me332_kd");
++                joint.me332_default_kp = joint.joint_kp_cmd;
++                joint.me332_default_kd = joint.joint_kd_cmd;
+                 joint.me332_effort_limit = read_servo_parameter("me332_effort_limit");
+             }
+ 
+@@ -712,6 +717,30 @@
+         return hardware_interface::return_type::OK;
+     }
+ 
++    hardware_interface::return_type GazeboSimSystem::perform_command_mode_switch(
++        const std::vector<std::string> &start_interfaces,
++        const std::vector<std::string> &stop_interfaces)
++    {
++        for (auto &joint : this->dataPtr->joints_) {
++            const auto prefix = joint.name + "/";
++            const auto selected = [&prefix](const std::vector<std::string> &interfaces) {
++                std::vector<std::string> result;
++                for (const auto &name : interfaces) {
++                    if (name.compare(0, prefix.size(), prefix) == 0) {
++                        result.push_back(name.substr(prefix.size()));
++                    }
++                }
++                return result;
++            };
++            const auto start = selected(start_interfaces), stop = selected(stop_interfaces);
++            if (!start.empty() || !stop.empty()) {
++                joint.ownership.switch_mode(joint, start, stop,
++                    joint.me332_default_kp, joint.me332_default_kd);
++            }
++        }
++        return hardware_interface::return_type::OK;
++    }
++
+     hardware_interface::return_type GazeboSimSystem::write(
+         const rclcpp::Time& /*time*/,
+         const rclcpp::Duration& /*period*/)
+@@ -736,14 +765,7 @@
+                         this->dataPtr->joints_[i].sim_joint);
+ 
+                 auto& joint = this->dataPtr->joints_[i];
+-                const double raw = joint.joint_effort_cmd +
+-                    this->dataPtr->joints_[i].joint_kp_cmd * (
+-                        this->dataPtr->joints_[i].joint_position_cmd -
+-                        this->dataPtr->joints_[i].joint_position)
+-                    +
+-                    this->dataPtr->joints_[i].joint_kd_cmd * (
+-                        this->dataPtr->joints_[i].joint_velocity_cmd -
+-                        this->dataPtr->joints_[i].joint_velocity);
++                const double raw = joint.ownership.effort(joint);
+ 
+                 double torque = raw;
+                 if (joint.speed2 > joint.speed1)
+diff --git a/hardwares/gz_quadruped_hardware/include/gz_quadruped_hardware/command_ownership.hpp b/hardwares/gz_quadruped_hardware/include/gz_quadruped_hardware/command_ownership.hpp
+new file mode 100644
+--- /dev/null
++++ b/hardwares/gz_quadruped_hardware/include/gz_quadruped_hardware/command_ownership.hpp
+@@ -0,0 +1,63 @@
++#pragma once
++
++#include <algorithm>
++#include <set>
++#include <string>
++#include <vector>
++
++namespace gz_quadruped_hardware
++{
++// Command storage survives controller deactivation. Only claimed interfaces
++// may contribute to torque after a controller-manager ownership change.
++class CommandOwnership
++{
++public:
++  template<class Joint>
++  void switch_mode(Joint & joint, const std::vector<std::string> & start,
++    const std::vector<std::string> & stop, double default_kp = 0., double default_kd = 0.)
++  {
++    const bool had_position = active_.count("position");
++    for (const auto & name : stop) {
++      active_.erase(name);
++      if (name == "kp") {joint.joint_kp_cmd = 0.;}
++      if (name == "kd") {joint.joint_kd_cmd = 0.;}
++    }
++    for (const auto & name : start) {
++      if (name == "position" && !active_.count(name)) {
++        joint.joint_position_cmd = joint.joint_position;
++      }
++      if (name == "velocity" && !active_.count(name)) {joint.joint_velocity_cmd = 0.;}
++      if (name == "effort" && !active_.count(name)) {joint.joint_effort_cmd = 0.;}
++      active_.insert(name);
++    }
++    if (active_.count("position") &&
++      (!had_position || std::find(stop.begin(), stop.end(), "position") != stop.end()))
++    {
++      // Seed a measured-position hold while newly active controllers wait for
++      // their first message. Explicit gain controllers replace these defaults.
++      joint.joint_kp_cmd = default_kp;
++      joint.joint_kd_cmd = default_kd;
++    }
++    if (!active_.count("effort")) {joint.joint_effort_cmd = 0.;}
++    if (!active_.count("position") && !active_.count("velocity")) {
++      joint.joint_kp_cmd = joint.joint_kd_cmd = 0.;
++      joint.joint_position_cmd = joint.joint_position;
++      joint.joint_velocity_cmd = 0.;
++    }
++  }
++
++  template<class Joint>
++  double effort(const Joint & joint) const
++  {
++    const double feedforward = active_.count("effort") ? joint.joint_effort_cmd : 0.;
++    const double proportional = active_.count("position") ?
++      joint.joint_kp_cmd * (joint.joint_position_cmd-joint.joint_position) : 0.;
++    const double derivative = (active_.count("position") || active_.count("velocity")) ?
++      joint.joint_kd_cmd * (joint.joint_velocity_cmd-joint.joint_velocity) : 0.;
++    return feedforward + proportional + derivative;
++  }
++
++private:
++  std::set<std::string> active_;
++};
++}  // namespace gz_quadruped_hardware

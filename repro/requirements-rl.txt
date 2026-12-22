@@ -1,0 +1,13 @@
+# Installed dependency closure observed in .local/rl/env.
+# Versions are also pinned by scripts/rl/prepare.sh. This file does not pin
+# wheel hashes and some host ROS packages come from system-site-packages.
+absl-py==2.5.1
+etils==1.15.0
+flatbuffers==26.12.11
+glfw==2.11.1
+mujoco==3.5.0
+numpy==1.26.4
+onnxruntime==1.32.0
+packaging==24.0
+protobuf==7.37.0
+PyOpenGL==3.1.10

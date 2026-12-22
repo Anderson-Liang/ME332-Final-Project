@@ -1,0 +1,920 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 11fccb8..fdf2c32 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -11,7 +11,9 @@ find_package(rclpy REQUIRED)
+ find_package(champ_msgs REQUIRED)
+ find_package(visualization_msgs REQUIRED)
+ find_package(geometry_msgs REQUIRED)
++find_package(control_msgs REQUIRED)
+ find_package(sensor_msgs REQUIRED)
++find_package(std_msgs REQUIRED)
+ find_package(trajectory_msgs REQUIRED)
+ find_package(nav_msgs REQUIRED)
+ find_package(tf2_ros REQUIRED)
+@@ -26,7 +28,9 @@ set(dependencies
+   champ_msgs
+   visualization_msgs
+   geometry_msgs
++  control_msgs
+   sensor_msgs
++  std_msgs
+   trajectory_msgs
+   nav_msgs
+   tf2_ros
+diff --git a/include/champ/leg_controller/backward_landing_phase.h b/include/champ/leg_controller/backward_landing_phase.h
+new file mode 100644
+index 0000000..149d3fe
+--- /dev/null
++++ b/include/champ/leg_controller/backward_landing_phase.h
+@@ -0,0 +1,17 @@
++#pragma once
++
++namespace champ
++{
++inline float backwardLandingVerticalPhase(float phase, float softness, float forward_velocity, int leg)
++{
++    constexpr float start = 0.65f;
++    // Fl/Rf are indices 0/1. The hind feet produced the largest pitch transients in reverse.
++    if (forward_velocity >= 0.0f || leg < 2 || softness == 0.0f || phase <= start || phase >= 1.0f)
++        return phase;
++
++    // Use more of the remaining swing time for settling near the endpoint.
++    // The map agrees with the original at both ends and has terminal slope 1 - softness.
++    const float progress = (phase - start) / (1.0f - start);
++    return phase + softness * (1.0f - start) * progress * progress * (1.0f - progress);
++}
++}
+diff --git a/include/champ/leg_controller/backward_stop_transition.h b/include/champ/leg_controller/backward_stop_transition.h
+new file mode 100644
+index 0000000..3a48e6d
+--- /dev/null
++++ b/include/champ/leg_controller/backward_stop_transition.h
+@@ -0,0 +1,213 @@
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <optional>
++#include <utility>
++#include <champ/leg_controller/per_foot_unload.h>
++
++namespace champ
++{
++class BackwardStopTransition
++{
++public:
++    using FootLoads = std::array<float, 4>;
++    struct SupportEvent {
++        const char *state;
++        int outgoing;
++        double elapsed_s;
++        FootLoads loads;
++    };
++
++    void setDuration(double duration_s) {duration_s_ = duration_s;}
++    void setSupportHoldLimit(double limit_s) {hold_limit_s_ = limit_s;}
++    void setPerFootUnload(bool enabled) {per_foot_enabled_ = enabled;}
++    void observeFootSupport(double stamp_s, const FootLoads &forces, const FootLoads &heights)
++    {
++        per_foot_.observe(stamp_s, forces, heights);
++    }
++    PerFootUnload::Events takeFootUnloadEvents() {return per_foot_.takeEvents();}
++
++    void observeLoads(double stamp_s, const FootLoads &forces)
++    {
++        if (!std::isfinite(stamp_s) || (loads_ && stamp_s <= loads_->stamp_s))
++            return;
++        if (std::all_of(forces.begin(), forces.end(), [](float force) {
++                return std::isfinite(force) && force >= 0.0f;
++            }))
++            loads_ = {stamp_s, forces};
++    }
++
++    std::optional<SupportEvent> takeSupportEvent() {return std::exchange(support_event_, std::nullopt);}
++
++    template <class Feet>
++    void apply(Feet &feet, float forward_velocity, bool stationary, double sim_time_s)
++    {
++        if (duration_s_ == 0.0)
++            return;
++
++        if (!stationary)
++        {
++            start_.reset();
++            handoff_.reset();
++            was_reversing_ = forward_velocity < 0.0f;
++            if (was_reversing_)
++                for (std::size_t i = 0; i < previous_feet_.size(); ++i)
++                    previous_feet_[i] = {feet[i].X(), feet[i].Y(), feet[i].Z()};
++            return;
++        }
++
++        if (was_reversing_)
++        {
++            start_ = sim_time_s;
++            beginSupportHold(feet, sim_time_s);
++            was_reversing_ = false;
++        }
++        if (!start_)
++            return;
++
++        const double elapsed = sim_time_s - *start_;
++        if (per_foot_enabled_ && handoff_)
++        {
++            per_foot_.update(sim_time_s, elapsed, hold_limit_s_);
++            if (per_foot_.finished(sim_time_s, duration_s_))
++                handoff_.reset();
++        }
++        else
++            updateSupportHold(sim_time_s, elapsed);
++        if (elapsed < 0.0 || (elapsed >= duration_s_ && !handoff_))
++        {
++            start_.reset();
++            handoff_.reset();
++            return;
++        }
++        const float keep = remaining(static_cast<float>(std::min(1.0, elapsed / duration_s_)));
++        // Swing feet settle quickly, without a one-tick drop to the standing height.
++        constexpr double swing_settle_s = 0.030;
++        const float swing_keep = remaining(static_cast<float>(std::min(1.0, elapsed / std::min(duration_s_, swing_settle_s))));
++        for (std::size_t i = 0; i < previous_feet_.size(); ++i)
++        {
++            auto &foot = feet[i];
++            const auto &previous = previous_feet_[i];
++            foot.X() += keep * (previous.x - foot.X());
++            foot.Y() += keep * (previous.y - foot.Y());
++            const float height_delta = previous.z - foot.Z();
++            const bool outgoing = handoff_ && (i == diagonals_[handoff_->outgoing][0] ||
++                                               i == diagonals_[handoff_->outgoing][1]);
++            const float height_keep = height_delta > 0.0f ? swing_keep :
++                                      (outgoing ? stanceSupportKeep(i, sim_time_s) : keep);
++            foot.Z() += height_keep * height_delta;
++        }
++    }
++
++private:
++    static float remaining(float phase) {return 1.0f - phase * phase * (3.0f - 2.0f * phase);}
++
++    bool loadsAreFresh(double now_s) const
++    {
++        return loads_ && now_s - loads_->stamp_s >= -0.006 && now_s - loads_->stamp_s <= 0.025;
++    }
++
++    bool pairLoaded(int pair) const
++    {
++        constexpr float min_load_n = 20.0f;
++        const auto ids = diagonals_[pair];
++        return loads_->forces[ids[0]] >= min_load_n && loads_->forces[ids[1]] >= min_load_n;
++    }
++
++    template <class Feet>
++    void beginSupportHold(Feet &feet, double now_s)
++    {
++        if (hold_limit_s_ == 0.0)
++            return;
++        const FootLoads forces = loads_ ? loads_->forces : FootLoads{};
++        if (!loadsAreFresh(now_s))
++        {
++            support_event_ = SupportEvent{"missing_loads", -1, 0.0, forces};
++            return;
++        }
++        for (int from = 0; from < 2; ++from)
++        {
++            const auto old = diagonals_[from];
++            const auto incoming = diagonals_[1 - from];
++            const bool old_targets_low = previous_feet_[old[0]].z < feet[old[0]].Z() - 0.001f &&
++                                         previous_feet_[old[1]].z < feet[old[1]].Z() - 0.001f;
++            const bool swing_target_raised = previous_feet_[incoming[0]].z > feet[incoming[0]].Z() + 0.004f ||
++                                             previous_feet_[incoming[1]].z > feet[incoming[1]].Z() + 0.004f;
++            if (old_targets_low && swing_target_raised && pairLoaded(from) && !pairLoaded(1 - from))
++            {
++                handoff_ = SupportHold{from, loads_->stamp_s, std::nullopt, std::nullopt};
++                if (per_foot_enabled_)
++                    per_foot_.begin(old, incoming);
++                support_event_ = SupportEvent{"latched", from, 0.0, forces};
++                return;
++            }
++        }
++        support_event_ = SupportEvent{"no_outgoing_pair", -1, 0.0, forces};
++    }
++
++    void updateSupportHold(double now_s, double elapsed_s)
++    {
++        if (!handoff_)
++            return;
++        auto &hold = *handoff_;
++        if (hold.unload_s)
++        {
++            if (now_s - *hold.unload_s >= duration_s_)
++                handoff_.reset();
++            return;
++        }
++        const char *reason = nullptr;
++        if (elapsed_s >= hold_limit_s_)
++            reason = "timeout";
++        else if (!loadsAreFresh(now_s))
++            reason = "stale_loads";
++        else if (loads_->stamp_s > hold.last_sample_s)
++        {
++            if (loads_->stamp_s - hold.last_sample_s > 0.025)
++                hold.incoming_since_s.reset();
++            hold.last_sample_s = loads_->stamp_s;
++            if (!pairLoaded(1 - hold.outgoing))
++                hold.incoming_since_s.reset();
++            else if (!hold.incoming_since_s)
++                hold.incoming_since_s = loads_->stamp_s;
++            else if (loads_->stamp_s - *hold.incoming_since_s >= 0.010)
++                reason = "handoff";
++        }
++        if (reason)
++        {
++            hold.unload_s = now_s;
++            support_event_ = SupportEvent{reason, hold.outgoing, elapsed_s, loads_->forces};
++        }
++    }
++
++    float stanceSupportKeep(std::size_t foot, double now_s) const
++    {
++        const double elapsed = per_foot_enabled_ ? per_foot_.unloadElapsed(foot, now_s) :
++                               (handoff_->unload_s ? now_s - *handoff_->unload_s : 0.0);
++        return remaining(static_cast<float>(std::min(1.0, elapsed / duration_s_)));
++    }
++
++    struct FootPosition {float x, y, z;};
++    struct LoadSample {double stamp_s; FootLoads forces;};
++    struct SupportHold {
++        int outgoing;
++        double last_sample_s;
++        std::optional<double> incoming_since_s;
++        std::optional<double> unload_s;
++    };
++    // The base model orders feet FL, FR, RL, RR.
++    static constexpr std::array<std::array<std::size_t, 2>, 2> diagonals_{{{0, 3}, {1, 2}}};
++    std::array<FootPosition, 4> previous_feet_{};
++    std::optional<double> start_;
++    std::optional<LoadSample> loads_;
++    std::optional<SupportHold> handoff_;
++    std::optional<SupportEvent> support_event_;
++    PerFootUnload per_foot_;
++    double duration_s_ = 0.0;
++    double hold_limit_s_ = 0.0;
++    bool was_reversing_ = false;
++    bool per_foot_enabled_ = false;
++};
++}
+diff --git a/include/champ/leg_controller/leg_controller.h b/include/champ/leg_controller/leg_controller.h
+new file mode 100644
+index 0000000..9d4a0f4
+--- /dev/null
++++ b/include/champ/leg_controller/leg_controller.h
+@@ -0,0 +1,147 @@
++/*
++Copyright (c) 2019-2020, Juan Miguel Jimeno
++All rights reserved.
++
++Redistribution and use in source and binary forms, with or without
++modification, are permitted provided that the following conditions are met:
++    * Redistributions of source code must retain the above copyright
++      notice, this list of conditions and the following disclaimer.
++    * Redistributions in binary form must reproduce the above copyright
++      notice, this list of conditions and the following disclaimer in the
++      documentation and/or other materials provided with the distribution.
++    * Neither the name of the copyright holder nor the names of its
++      contributors may be used to endorse or promote products derived
++      from this software without specific prior written permission.
++
++THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
++ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
++WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
++DISCLAIMED. IN NO EVENT SHALL COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY
++DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
++(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
++LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
++ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
++SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++*/
++
++#ifndef LEG_CONTROLLER_H
++#define LEG_CONTROLLER_H
++
++#include <geometry/geometry.h>
++#include <quadruped_base/quadruped_base.h>
++#include <quadruped_base/quadruped_components.h>
++#include "trajectory_planner.h"
++#include "backward_landing_phase.h"
++#include <leg_controller/phase_generator.h>
++
++namespace champ
++{
++    class LegController
++    {
++            QuadrupedBase *base_;
++
++            champ::TrajectoryPlanner *trajectory_planners_[4];
++
++            float capVelocities(float velocity, float min_velocity, float max_velocity)
++            {
++                return ((velocity)<(min_velocity)?(min_velocity):((velocity)>(max_velocity)?(max_velocity):(velocity)));
++            }
++
++        public:
++            LegController(QuadrupedBase &quadruped_base, PhaseGenerator::Time time = PhaseGenerator::now()):
++                base_(&quadruped_base),     
++                phase_generator(quadruped_base, time),
++                lf(base_->lf),
++                rf(base_->rf),
++                lh(base_->lh),
++                rh(base_->rh)
++            {
++                unsigned int total_legs = 0;
++                
++                trajectory_planners_[total_legs++] = &lf;
++                trajectory_planners_[total_legs++] = &rf;
++                trajectory_planners_[total_legs++] = &lh;
++                trajectory_planners_[total_legs++] = &rh;
++            }
++
++            static void transformLeg(float &step_length, float &rotation, QuadrupedLeg &leg, 
++                              float step_x, float step_y, float theta)
++            {              
++                //translate leg in x and y axis, and rotate in z axix
++                //this is to project the new location of the leg's tip           
++                geometry::Transformation transformed_stance = leg.zero_stance();    
++                transformed_stance.Translate(step_x, step_y, 0.0f);
++                transformed_stance.RotateZ(theta);
++
++                //find the distance from prev location to new location of the leg's tip
++                float delta_x = transformed_stance.X() - leg.zero_stance().X();
++                float delta_y = transformed_stance.Y() - leg.zero_stance().Y();
++
++                //the distance from prev to new location of leg tip must be doubled
++                //as this is only half of the trajectory
++                step_length = sqrtf(pow(delta_x, 2) + pow(delta_y, 2)) * 2.0f;
++                
++                //how much the foot trajectory must rotate in Z axis
++                rotation = atan2f(delta_y, delta_x);
++            }
++            
++            static float raibertHeuristic (float stance_duration, float target_velocity)
++            {
++                return (stance_duration / 2.0f) * target_velocity;
++            }
++
++            void velocityCommand(geometry::Transformation (&foot_positions)[4], champ::Velocities &req_vel,
++                                 PhaseGenerator::Time time = PhaseGenerator::now(), float backward_landing_softness = 0.0f)
++            {
++                //limit all velocities to user input
++                req_vel.linear.x = capVelocities(req_vel.linear.x, -base_->gait_config.max_linear_velocity_x, base_->gait_config.max_linear_velocity_x);
++                req_vel.linear.y = capVelocities(req_vel.linear.y, -base_->gait_config.max_linear_velocity_y, base_->gait_config.max_linear_velocity_y);
++                req_vel.angular.z = capVelocities(req_vel.angular.z, -base_->gait_config.max_angular_velocity_z, base_->gait_config.max_angular_velocity_z);
++                
++                float tangential_velocity = req_vel.angular.z * base_->lf.center_to_nominal();
++                float velocity =  sqrtf(pow(req_vel.linear.x, 2) + pow(req_vel.linear.y + tangential_velocity, 2));
++                
++                //calculate optimal distance to hop based
++                float step_x = raibertHeuristic(base_->gait_config.stance_duration, req_vel.linear.x);
++                float step_y = raibertHeuristic(base_->gait_config.stance_duration, req_vel.linear.y);
++                float step_theta = raibertHeuristic(base_->gait_config.stance_duration, tangential_velocity);
++                
++                //calculate the angle from leg when zero to optimal distance to hop
++                float theta = sinf((step_theta / 2) / base_->lf.center_to_nominal()) * 2;
++
++                float step_lengths[4] = {0.0f,0.0f,0.0f,0.0f};
++                float trajectory_rotations[4] = {0.0f,0.0f,0.0f,0.0f};    
++                float sum_of_steps = 0.0f;
++
++                for(unsigned int i = 0; i < 4; i++)
++                {
++                    //get the step length and foot trajectory rotation for each leg
++                    transformLeg(step_lengths[i], trajectory_rotations[i], *base_->legs[i], step_x, step_y, theta);
++                    // get the average calculated step lengths since the gait generator has only one parameter for step length
++                    sum_of_steps += step_lengths[i];
++                }
++
++                //create a saw tooth signal gen so the trajectory planner knows whether it should swing or stride
++                phase_generator.run(velocity, sum_of_steps / 4.0f, time);
++
++                for(unsigned int i = 0; i < 4; i++)
++                {
++                    //get the point in the swing/stride equation as a function of the sawtooth signal's magnitude for each leg
++                    const float swing = phase_generator.swing_phase_signal[i];
++                    const float vertical_swing = backwardLandingVerticalPhase(swing, backward_landing_softness, req_vel.linear.x, i);
++                    trajectory_planners_[i]->generate(foot_positions[i], step_lengths[i], trajectory_rotations[i],
++                                                      swing, phase_generator.stance_phase_signal[i], vertical_swing);
++                }
++            }
++
++            champ::PhaseGenerator phase_generator;
++
++            champ::TrajectoryPlanner lf;
++            champ::TrajectoryPlanner rf;
++            champ::TrajectoryPlanner lh;
++            champ::TrajectoryPlanner rh;
++    };
++}
++
++#endif
+diff --git a/include/champ/leg_controller/per_foot_unload.h b/include/champ/leg_controller/per_foot_unload.h
+new file mode 100644
+index 0000000..fbee809
+--- /dev/null
++++ b/include/champ/leg_controller/per_foot_unload.h
+@@ -0,0 +1,120 @@
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <optional>
++#include <utility>
++
++namespace champ
++{
++class PerFootUnload
++{
++public:
++    using Values = std::array<float, 4>;
++    using Pair = std::array<std::size_t, 2>;
++
++    struct Event {
++        const char *reason = nullptr;
++        float vertical_force_n = 0;
++        float sole_height_m = 0;
++    };
++    using Events = std::array<Event, 4>;
++
++    void observe(double stamp_s, const Values &force, const Values &height)
++    {
++        if (!std::isfinite(stamp_s) || (last_sample_s_ && stamp_s <= *last_sample_s_))
++            return;
++        const bool continuous = last_sample_s_ && stamp_s - *last_sample_s_ <= max_age_s + 1e-9;
++        for (std::size_t i = 0; i < force.size(); ++i)
++        {
++            const bool loaded = std::isfinite(force[i]) && std::isfinite(height[i]) &&
++                                force[i] >= 20.0f && height[i] <= 0.008f && height[i] >= -0.012f;
++            if (!continuous || !loaded)
++                supported_since_[i].reset();
++            if (loaded && !supported_since_[i])
++                supported_since_[i] = stamp_s;
++        }
++        last_sample_s_ = stamp_s;
++        force_ = force;
++        height_ = height;
++    }
++
++    void begin(Pair outgoing, Pair incoming)
++    {
++        outgoing_ = outgoing;
++        incoming_ = incoming;
++        unload_at_ = {};
++    }
++
++    Events takeEvents() {return std::exchange(events_, Events{});}
++
++    void update(double now_s, double elapsed_s, double limit_s)
++    {
++        if (elapsed_s >= limit_s)
++        {
++            for (const auto foot : outgoing_)
++                if (!unload_at_[foot]) unload(foot, now_s, "timeout");
++            return;
++        }
++        if (!last_sample_s_ || now_s - *last_sample_s_ > max_age_s || now_s - *last_sample_s_ < -0.006)
++            return;
++        for (const auto foot : outgoing_)
++            if (unload_at_[foot] && now_s - *unload_at_[foot] < 0.020)
++                return;
++
++        // Once the first foot is unloading, use only the new diagonal as continuing support.
++        const auto available = [&](std::size_t index) {
++            const auto foot = outgoing_[index];
++            const auto other = outgoing_[1 - index];
++            if (unload_at_[foot] || !std::isfinite(force_[foot]) || force_[foot] > 25.0f ||
++                !stable(incoming_[index]) || !stable(incoming_[1 - index]))
++                return false;
++            const float incoming_load = force_[incoming_[0]] + force_[incoming_[1]];
++            if (unload_at_[other])
++                return incoming_load >= 100.0f;
++            return stable(other) && incoming_load + force_[other] >= 100.0f;
++        };
++
++        const bool first = available(0);
++        const bool second = available(1);
++        if (first || second)
++        {
++            const auto foot = first && (!second || force_[outgoing_[0]] <= force_[outgoing_[1]])
++                              ? outgoing_[0] : outgoing_[1];
++            unload(foot, now_s, "handoff");
++        }
++    }
++
++    bool finished(double now_s, double duration_s) const
++    {
++        return std::all_of(outgoing_.begin(), outgoing_.end(), [&](std::size_t foot) {
++            return unload_at_[foot] && now_s - *unload_at_[foot] >= duration_s;
++        });
++    }
++
++    double unloadElapsed(std::size_t foot, double now_s) const
++    {
++        return unload_at_[foot] ? now_s - *unload_at_[foot] : 0.0;
++    }
++
++private:
++    bool stable(std::size_t foot) const
++    {
++        return supported_since_[foot] && *last_sample_s_ - *supported_since_[foot] >= 0.010 - 1e-9;
++    }
++
++    void unload(std::size_t foot, double now_s, const char *reason)
++    {
++        unload_at_[foot] = now_s;
++        events_[foot] = Event{reason, force_[foot], height_[foot]};
++    }
++
++    static constexpr double max_age_s = 0.025;
++    Pair outgoing_{}, incoming_{};
++    Values force_{}, height_{};
++    std::optional<double> last_sample_s_;
++    std::array<std::optional<double>, 4> supported_since_{}, unload_at_{};
++    Events events_{};
++};
++}
+diff --git a/include/champ/leg_controller/trajectory_planner.h b/include/champ/leg_controller/trajectory_planner.h
+new file mode 100644
+index 0000000..90e26f5
+--- /dev/null
++++ b/include/champ/leg_controller/trajectory_planner.h
+@@ -0,0 +1,168 @@
++/*
++Copyright (c) 2019-2020, Juan Miguel Jimeno
++All rights reserved.
++
++Redistribution and use in source and binary forms, with or without
++modification, are permitted provided that the following conditions are met:
++    * Redistributions of source code must retain the above copyright
++      notice, this list of conditions and the following disclaimer.
++    * Redistributions in binary form must reproduce the above copyright
++      notice, this list of conditions and the following disclaimer in the
++      documentation and/or other materials provided with the distribution.
++    * Neither the name of the copyright holder nor the names of its
++      contributors may be used to endorse or promote products derived
++      from this software without specific prior written permission.
++
++THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
++ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
++WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
++DISCLAIMED. IN NO EVENT SHALL COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY
++DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
++(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
++LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
++ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
++SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++*/
++
++#ifndef TRAJECTORY_PLANNER_H
++#define TRAJECTORY_PLANNER_H
++
++#include <geometry/geometry.h>
++#include <quadruped_base/quadruped_leg.h>
++
++namespace champ
++{
++    class TrajectoryPlanner
++    {
++        QuadrupedLeg *leg_;
++
++        unsigned int total_control_points_;
++
++        geometry::Transformation prev_foot_position_;
++
++        float factorial_[13];
++        float ref_control_points_x_[12];
++        float ref_control_points_y_[12];
++        float control_points_x_[12];
++        float control_points_y_[12];
++        
++        float height_ratio_;
++        float length_ratio_;
++
++        bool run_once_;
++
++        // float getGaitCycleCount(float target_velocity);
++        void updateControlPointsHeight(float swing_height)
++        {
++            float new_height_ratio = swing_height / 0.15f;
++            
++            if(height_ratio_ != new_height_ratio)
++            {
++                height_ratio_ = new_height_ratio;
++                for(unsigned int i = 0; i < 12; i++)
++                {
++                    control_points_y_[i] = -((ref_control_points_y_[i] * height_ratio_) + (0.5f * height_ratio_));
++                }    
++            }
++        }
++
++        void updateControlPointsLength(float step_length)
++        {
++            float new_length_ratio = step_length / 0.4f;
++            
++            if(length_ratio_ != new_length_ratio)
++            {
++                length_ratio_ = new_length_ratio;
++                for(unsigned int i = 0; i < 12; i++)
++                {
++                    if(i == 0)
++                        control_points_x_[i] = -step_length / 2.0f;
++                    else if(i == 11)
++                        control_points_x_[i] = step_length / 2.0f;
++                    else
++                        control_points_x_[i] = ref_control_points_x_[i] * length_ratio_;   
++                }
++            }
++        }
++
++        public:
++            TrajectoryPlanner(QuadrupedLeg &leg):
++                leg_(&leg),    
++                total_control_points_(12),
++                factorial_{1.0,1.0,2.0,6.0,24.0,120.0,720.0,5040.0,40320.0,362880.0,3628800.0,39916800.0,479001600.0},
++                ref_control_points_x_{-0.15, -0.2805,-0.3,-0.3,-0.3, 0.0, 0.0, 0.0, 0.3032, 0.3032, 0.2826, 0.15},
++                ref_control_points_y_{-0.5, -0.5, -0.3611, -0.3611, -0.3611, -0.3611, -0.3611, -0.3214, -0.3214, -0.3214, -0.5, -0.5},
++                height_ratio_(0.0f),
++                length_ratio_(0.0f),
++                run_once_(false)
++            {
++            }
++
++            void generate(geometry::Transformation &foot_position, float step_length, float rotation,
++                          float swing_phase_signal, float stance_phase_signal, float vertical_swing_phase)
++            {    
++                updateControlPointsHeight(leg_->gait_config->swing_height);
++
++                //ensures the prev_foot_position_ is not empty on first run
++                if(!run_once_)
++                {
++                    run_once_ = true;
++                    prev_foot_position_ = foot_position;                    
++                }
++
++                //check if there's a need to hop, otherwise nothing to do here
++                if(step_length == 0.0f)
++                {
++                    prev_foot_position_ = foot_position;
++                    leg_->gait_phase(1);
++
++                    return;
++                }
++
++                updateControlPointsLength(step_length);
++
++                int n = total_control_points_ - 1;
++                float x = 0.0f;
++                float y = 0.0f;
++
++                if(stance_phase_signal > swing_phase_signal)
++                {
++                    leg_->gait_phase(1);
++
++                    x = (step_length / 2) * (1 - (2 * stance_phase_signal));
++                    y = -leg_->gait_config->stance_depth * cosf((M_PI * x) / step_length);
++                }
++                else if(stance_phase_signal < swing_phase_signal)
++                {
++                    leg_->gait_phase(0);
++
++                    for(unsigned int i = 0; i < total_control_points_ ; i++)
++                    {
++                        float coeff = factorial_[n] / (factorial_[i] * factorial_[n - i]);
++
++                        const auto basis = coeff * pow(swing_phase_signal, i) * pow(1 - swing_phase_signal, n - i);
++                        const auto vertical_basis = vertical_swing_phase == swing_phase_signal ? basis
++                            : coeff * pow(vertical_swing_phase, i) * pow(1 - vertical_swing_phase, n - i);
++                        x += basis * control_points_x_[i];
++                        y -= vertical_basis * control_points_y_[i];
++                    }
++                    // x = -(step_length / 2) * (1 - (2 * swing_phase_signal));
++                    // y = leg_->gait_config->swing_height * cosf((M_PI * x) / step_length);
++                }
++    
++                foot_position.X() += x * cosf(rotation);
++                foot_position.Y() += x * sinf(rotation);
++                foot_position.Z() += y;
++
++                if((swing_phase_signal == 0.0f && stance_phase_signal == 0.0f) && step_length > 0.0f)
++                {
++                    foot_position = prev_foot_position_;
++                }
++
++                prev_foot_position_ = foot_position;
++            }
++    };
++}
++
++#endif
+diff --git a/include/quadruped_controller.h b/include/quadruped_controller.h
+index 05f0250..36da0cb 100644
+--- a/include/quadruped_controller.h
++++ b/include/quadruped_controller.h
+@@ -37,6 +37,9 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ 
+ #include <champ/body_controller/body_controller.h>
+ #include <champ/utils/urdf_loader.h>
++#include <champ/leg_controller/backward_stop_transition.h>
++#include <control_msgs/msg/dynamic_joint_state.hpp>
++#include <std_msgs/msg/float64_multi_array.hpp>
+ #include <champ/leg_controller/leg_controller.h>
+ #include <champ/kinematics/kinematics.h>
+ 
+@@ -67,10 +70,16 @@ class QuadrupedController: public rclcpp::Node
+     champ::Pose req_pose_;
+ 
+     champ::GaitConfig gait_config_;
++    float backward_landing_softness_ = 0.0f;
+ 
+     champ::QuadrupedBase base_;
+     champ::BodyController body_controller_;
+     champ::LegController leg_controller_;
++    champ::BackwardStopTransition backward_stop_transition_;
++    rclcpp::Subscription<control_msgs::msg::DynamicJointState>::SharedPtr foot_load_subscription_;
++    rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr foot_support_subscription_;
++    bool received_foot_support_ = false;
++    void footLoadCallback_(const control_msgs::msg::DynamicJointState &message);
+     champ::Kinematics kinematics_;
+ 
+     std::vector<std::string> joint_names_;
+@@ -92,4 +101,4 @@ class QuadrupedController: public rclcpp::Node
+         QuadrupedController();
+ };
+ 
+-#endif
+\ No newline at end of file
++#endif
+diff --git a/package.xml b/package.xml
+index 2806746..27fb1b1 100644
+--- a/package.xml
++++ b/package.xml
+@@ -16,8 +16,10 @@
+   <depend>visualization_msgs</depend>
+   <depend>geometry_msgs</depend>
+   <depend>sensor_msgs</depend>
++  <depend>std_msgs</depend>
+   <depend>trajectory_msgs</depend>
+   <depend>nav_msgs</depend>
++  <depend>control_msgs</depend>
+   <depend>tf2_ros</depend>
+   <depend>urdf</depend>
+   <depend>message_filters</depend>
+diff --git a/src/quadruped_controller.cpp b/src/quadruped_controller.cpp
+index 53c9b4a..65348c2 100644
+--- a/src/quadruped_controller.cpp
++++ b/src/quadruped_controller.cpp
+@@ -27,6 +27,9 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+ 
+ #include <quadruped_controller.h>
++#include <rclcpp/create_timer.hpp>
++#include <cmath>
++#include <stdexcept>
+ 
+ champ::PhaseGenerator::Time rosTimeToChampTime(const rclcpp::Time& time)
+ {
+@@ -58,6 +61,27 @@ QuadrupedController::QuadrupedController():
+     this->get_parameter("gait.stance_duration",        gait_config_.stance_duration);
+     this->get_parameter("gait.nominal_height",         gait_config_.nominal_height);
+     this->get_parameter("gait.knee_orientation",       knee_orientation);
++    double backward_landing_softness;
++    this->get_parameter_or("gait.backward_landing_softness", backward_landing_softness, 0.0);
++    if (!std::isfinite(backward_landing_softness) || backward_landing_softness < 0.0 || backward_landing_softness > 0.9)
++        throw std::invalid_argument("gait.backward_landing_softness must be in [0, 0.9]");
++    backward_landing_softness_ = static_cast<float>(backward_landing_softness);
++    double backward_stop_transition_s;
++    this->get_parameter_or("gait.backward_stop_transition_s", backward_stop_transition_s, 0.0);
++    if (!std::isfinite(backward_stop_transition_s) || backward_stop_transition_s < 0.0 || backward_stop_transition_s > 0.25)
++        throw std::invalid_argument("gait.backward_stop_transition_s must be in [0, 0.25]");
++    backward_stop_transition_.setDuration(backward_stop_transition_s);
++    double backward_stop_support_hold_s;
++    this->get_parameter_or("gait.backward_stop_support_hold_s", backward_stop_support_hold_s, 0.0);
++    if (!std::isfinite(backward_stop_support_hold_s) || backward_stop_support_hold_s < 0.0 ||
++        backward_stop_support_hold_s > 0.20)
++        throw std::invalid_argument("gait.backward_stop_support_hold_s must be in [0, 0.20]");
++    backward_stop_transition_.setSupportHoldLimit(backward_stop_support_hold_s);
++    double backward_stop_per_foot_unload;
++    this->get_parameter_or("gait.backward_stop_per_foot_unload", backward_stop_per_foot_unload, 0.0);
++    if (backward_stop_per_foot_unload != 0.0 && backward_stop_per_foot_unload != 1.0)
++        throw std::invalid_argument("gait.backward_stop_per_foot_unload must be 0 or 1");
++    backward_stop_transition_.setPerFootUnload(backward_stop_per_foot_unload == 1.0);
+     this->get_parameter("publish_foot_contacts",       publish_foot_contacts_);
+     this->get_parameter("publish_joint_states",        publish_joint_states_);
+     this->get_parameter("publish_joint_control",       publish_joint_control_);
+@@ -65,6 +89,31 @@ QuadrupedController::QuadrupedController():
+     this->get_parameter("joint_controller_topic",      joint_control_topic);
+     this->get_parameter("loop_rate",                   loop_rate);
+     this->get_parameter("urdf",                        urdf);
++    if (in_gazebo_ && backward_stop_transition_s > 0.0)
++    {
++        foot_load_subscription_ = create_subscription<control_msgs::msg::DynamicJointState>(
++            "dynamic_joint_states", rclcpp::SensorDataQoS().keep_last(1),
++            std::bind(&QuadrupedController::footLoadCallback_, this, std::placeholders::_1));
++        foot_support_subscription_ = create_subscription<std_msgs::msg::Float64MultiArray>(
++            "champ_experiment/foot_support", rclcpp::SensorDataQoS().keep_last(1),
++            [this](const std_msgs::msg::Float64MultiArray &message) {
++                // Sim time, four world vertical forces, then four sole heights in FL, FR, RL, RR order.
++                if (message.data.size() != 9)
++                    return;
++                champ::BackwardStopTransition::FootLoads forces{}, heights{};
++                for (std::size_t i = 0; i < forces.size(); ++i)
++                {
++                    forces[i] = static_cast<float>(message.data[1 + i]);
++                    heights[i] = static_cast<float>(message.data[5 + i]);
++                }
++                backward_stop_transition_.observeFootSupport(message.data[0], forces, heights);
++                if (!received_foot_support_)
++                {
++                    received_foot_support_ = true;
++                    RCLCPP_INFO(get_logger(), "foot_support observer active sim=%.3f", message.data[0]);
++                }
++            });
++    }
+     
+     cmd_vel_subscription_ = this->create_subscription<geometry_msgs::msg::Twist>(
+         "cmd_vel/smooth", 10, std::bind(&QuadrupedController::cmdVelCallback_, this,  std::placeholders::_1));
+@@ -91,10 +140,10 @@ QuadrupedController::QuadrupedController():
+     base_.setGaitConfig(gait_config_);
+     champ::URDF::loadFromString(base_, this->get_node_parameters_interface(), urdf);
+     joint_names_ = champ::URDF::getJointNames(this->get_node_parameters_interface());
+-    std::chrono::milliseconds period(static_cast<int>(1000/loop_rate));
+-
+-    loop_timer_ = this->create_wall_timer(
+-         std::chrono::duration_cast<std::chrono::milliseconds>(period), std::bind(&QuadrupedController::controlLoop_, this));
++    // Schedule trajectory updates on the same ROS clock that advances the gait phase.
++    loop_timer_ = rclcpp::create_timer(
++        this, get_clock(), rclcpp::Duration::from_seconds(1.0 / loop_rate),
++        std::bind(&QuadrupedController::controlLoop_, this));
+     req_pose_.position.z = gait_config_.nominal_height;
+ }
+ 
+@@ -106,7 +155,27 @@ void QuadrupedController::controlLoop_()
+ 
+     body_controller_.poseCommand(target_foot_positions, req_pose_);
+ 
+-    leg_controller_.velocityCommand(target_foot_positions, req_vel_, rosTimeToChampTime(clock_.now()));
++    const auto now = clock_.now();
++    leg_controller_.velocityCommand(target_foot_positions, req_vel_, rosTimeToChampTime(now),
++                                    backward_landing_softness_);
++    const bool stationary = req_vel_.linear.x == 0.0f && req_vel_.linear.y == 0.0f && req_vel_.angular.z == 0.0f;
++    backward_stop_transition_.apply(target_foot_positions, req_vel_.linear.x, stationary, now.seconds());
++    if (const auto event = backward_stop_transition_.takeSupportEvent())
++    {
++        const auto &f = event->loads;
++        const char *pair = event->outgoing == 0 ? "FL-RR" : event->outgoing == 1 ? "FR-RL" : "none";
++        RCLCPP_INFO(get_logger(), "support_hold state=%s sim=%.3f elapsed=%.3f outgoing=%s loads_N=%.1f,%.1f,%.1f,%.1f",
++                    event->state, now.seconds(), event->elapsed_s, pair, f[0], f[1], f[2], f[3]);
++    }
++    static constexpr std::array<const char *, 4> foot_names{"FL", "FR", "RL", "RR"};
++    const auto foot_events = backward_stop_transition_.takeFootUnloadEvents();
++    for (std::size_t i = 0; i < foot_events.size(); ++i)
++    {
++        const auto &event = foot_events[i];
++        if (event.reason)
++            RCLCPP_INFO(get_logger(), "per_foot_unload state=%s sim=%.3f foot=%s Fz_N=%.1f sole_m=%.4f",
++                        event.reason, now.seconds(), foot_names[i], event.vertical_force_n, event.sole_height_m);
++    }
+     kinematics_.inverse(target_joint_positions, target_foot_positions);
+ 
+     publishFootContacts_(foot_contacts);
+@@ -120,6 +189,29 @@ void QuadrupedController::cmdVelCallback_(const geometry_msgs::msg::Twist::Share
+     req_vel_.angular.z = msg->angular.z;
+ }
+ 
++void QuadrupedController::footLoadCallback_(const control_msgs::msg::DynamicJointState &message)
++{
++    const auto group = std::find(message.joint_names.begin(), message.joint_names.end(), "foot_force");
++    const std::size_t index = std::distance(message.joint_names.begin(), group);
++    if (group == message.joint_names.end() || index >= message.interface_values.size())
++        return;
++    const auto &interfaces = message.interface_values[index];
++    if (interfaces.interface_names.size() != interfaces.values.size())
++        return;
++
++    static constexpr std::array<const char *, 4> names{
++        "FL_foot_force", "FR_foot_force", "RL_foot_force", "RR_foot_force"};
++    champ::BackwardStopTransition::FootLoads forces{};
++    for (std::size_t i = 0; i < names.size(); ++i)
++    {
++        const auto field = std::find(interfaces.interface_names.begin(), interfaces.interface_names.end(), names[i]);
++        if (field == interfaces.interface_names.end())
++            return;
++        forces[i] = static_cast<float>(interfaces.values[std::distance(interfaces.interface_names.begin(), field)]);
++    }
++    backward_stop_transition_.observeLoads(rclcpp::Time(message.header.stamp).seconds(), forces);
++}
++
+ void QuadrupedController::cmdPoseCallback_(const geometry_msgs::msg::Pose::SharedPtr msg)
+ {   
+     

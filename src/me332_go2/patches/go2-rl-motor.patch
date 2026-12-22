@@ -1,0 +1,55 @@
+--- a/hardwares/gz_quadruped_hardware/src/gz_system.cpp
++++ b/hardwares/gz_quadruped_hardware/src/gz_system.cpp
+@@ -75,6 +75,8 @@
+     double joint_velocity_cmd;
+ 
+     /// \brief Current cmd joint effort
++    // Optional Go2HV torque-speed curve, populated only by the RL launch.
++    double speed1{}, speed2{}, motoring{}, braking{};
+     double joint_effort_cmd;
+ 
+     double joint_kp_cmd;
+@@ -437,6 +439,17 @@
+                 }
+             }
+ 
++            if (joint_info.parameters.count("rl_speed1"))
++            {
++                auto& joint = this->dataPtr->joints_[j];
++                auto motor = [&joint_info](const char* key) {
++                    return hardware_interface::stod(joint_info.parameters.at(key));
++                };
++                joint.speed1 = motor("rl_speed1");
++                joint.speed2 = motor("rl_speed2");
++                joint.motoring = motor("rl_motoring");
++                joint.braking = motor("rl_braking");
++            }
+             // Optional fixed servo gains for position-only arm control and the
+             // initial leg hold. The Guide controller still owns the leg gains.
+             auto read_servo_parameter = [&joint_info](const char* name)
+@@ -722,7 +735,8 @@
+                     this->dataPtr->ecm->Component<sim::components::JointForceCmd>(
+                         this->dataPtr->joints_[i].sim_joint);
+ 
+-                const double torque = this->dataPtr->joints_[i].joint_effort_cmd +
++                auto& joint = this->dataPtr->joints_[i];
++                const double raw = joint.joint_effort_cmd +
+                     this->dataPtr->joints_[i].joint_kp_cmd * (
+                         this->dataPtr->joints_[i].joint_position_cmd -
+                         this->dataPtr->joints_[i].joint_position)
+@@ -731,6 +745,15 @@
+                         this->dataPtr->joints_[i].joint_velocity_cmd -
+                         this->dataPtr->joints_[i].joint_velocity);
+ 
++                double torque = raw;
++                if (joint.speed2 > joint.speed1)
++                {
++                    const double peak = raw * joint.joint_velocity > 0.0 ? joint.motoring : joint.braking;
++                    const double factor = (joint.speed2 - std::abs(joint.joint_velocity)) /
++                        (joint.speed2 - joint.speed1);
++                    const double cap = peak * std::clamp(factor, 0.0, 1.0);
++                    torque = std::clamp(raw, -cap, cap);
++                }
+                 const double limit = this->dataPtr->joints_[i].me332_effort_limit;
+                 *jointEffortCmd = sim::components::JointForceCmd(
+                     {limit > 0.0 ? std::clamp(torque, -limit, limit) : torque});

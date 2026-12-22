@@ -1,0 +1,19 @@
+champ_straight_tracker:
+  ros__parameters:
+    odom_topic: /odom
+    forward_scale: 0.91
+    reverse_scale: 1.025
+    longitudinal_gain: 1.2
+    max_longitudinal_correction: 0.05
+    max_longitudinal_speed: 0.3
+    lateral_gain: 0.85
+    max_lateral_correction: 0.055
+    heading_gain: 1.8
+    max_heading_correction: 0.18
+    odom_timeout: 0.25
+    command_timeout: 0.35
+    turn_left_scale: 0.955
+    turn_right_scale: 0.922
+    turn_heading_gain: 0.7
+    turn_max_correction: 0.06
+    turn_error_filter_s: 0.2
